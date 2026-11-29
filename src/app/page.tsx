@@ -474,8 +474,23 @@ export default function HomePage() {
     }
     if (typeof window !== 'undefined') {
       window.sessionStorage.clear();
+      window.localStorage.removeItem('comuny_db_members');
     }
     setCurrentUser(null);
+    setProfileForm({
+      name: '',
+      bio: '',
+      phone: '',
+      birthdate: '',
+      danceRole: 'both',
+      instagram: '',
+      tiktok: '',
+      facebook: '',
+      youtube: '',
+      showInRankings: true,
+      avatar: '💃',
+      avatarUrl: '',
+    });
     setToastMessage('🚪 Sesión cerrada exitosamente. Estás en Modo Visitante.');
   };
 

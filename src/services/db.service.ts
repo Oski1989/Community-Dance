@@ -370,10 +370,10 @@ class DatabaseService {
     // 1. In browser environment: fetch directly from our backend API route which has full Supabase admin access
     if (typeof window !== 'undefined') {
       try {
-        const res = await fetch('/api/members');
+        const res = await fetch('/api/members', { cache: 'no-store' });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && Array.isArray(json.members) && json.members.length > 0) {
+          if (json.success && Array.isArray(json.members)) {
             const valid = json.members.filter((m: any) => !deletedIds.includes(m.id));
             saveStorage(STORAGE_KEYS.MEMBERS, valid);
             return valid;
@@ -441,15 +441,19 @@ class DatabaseService {
       // Offline / network notice
     }
 
-    // ── SUPABASE IS SOURCE OF TRUTH ───────────────────────────────────────────
+    // ── SUPABASE IS SOURCE OF TRUTH (Browser) / MERGE WITH MEMORY STORE (Tests) ──
     if (remoteMembers.length > 0) {
       const supabaseMembers = remoteMembers.filter((m) => !deletedIds.includes(m.id));
+      if (typeof window !== 'undefined') {
+        saveStorage(STORAGE_KEYS.MEMBERS, supabaseMembers);
+        return supabaseMembers;
+      }
+      // Node/Test environment: keep in-memory test records alongside remote records
       const remoteIds = new Set(remoteMembers.map((m) => m.id));
       const stored = loadStorage<UserProfile[]>(STORAGE_KEYS.MEMBERS, []);
       const localOnlyMembers = stored.filter(
         (m) => !remoteIds.has(m.id) && !deletedIds.includes(m.id)
       );
-
       const finalMembers = [...supabaseMembers, ...localOnlyMembers];
       saveStorage(STORAGE_KEYS.MEMBERS, finalMembers);
       return finalMembers;
@@ -748,6 +752,21 @@ class DatabaseService {
    * Programs Management
    */
   async getPrograms(): Promise<ProgramItem[]> {
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/data?type=programs', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.programs)) {
+            saveStorage(STORAGE_KEYS.PROGRAMS, json.programs);
+            return json.programs;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
     try {
       const res: any = await safeDbCall(() => supabase.from('programs').select('*'));
       if (res && !res.error && res.data && res.data.length > 0) {
@@ -774,6 +793,21 @@ class DatabaseService {
   }
 
   async createProgram(params: { name: string; discipline: string; level: string; description?: string }): Promise<ProgramItem> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'program', payload: params }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.item) {
+        const current = loadStorage<ProgramItem[]>(STORAGE_KEYS.PROGRAMS, []);
+        saveStorage(STORAGE_KEYS.PROGRAMS, [json.item, ...current]);
+        return json.item;
+      }
+      throw new Error(json.error || 'Error al guardar el curso en la base de datos.');
+    }
+
     const org = await this.getPrimaryOrganization();
     let newId = `prog_${Date.now()}`;
 
@@ -818,19 +852,31 @@ class DatabaseService {
   }
 
   async updateProgram(program: ProgramItem): Promise<void> {
-    try {
-      await safeDbCall(() =>
-        supabase
-          .from('programs')
-          .update({
-            name: program.name,
-            discipline: program.discipline,
-            description: program.description,
-          })
-          .eq('id', program.id)
-      );
-    } catch (err) {
-      // Offline / network notice
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'program', id: program.id, payload: program }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Error al actualizar el curso en la base de datos.');
+      }
+    } else {
+      try {
+        await safeDbCall(() =>
+          supabase
+            .from('programs')
+            .update({
+              name: program.name,
+              discipline: program.discipline,
+              description: program.description,
+            })
+            .eq('id', program.id)
+        );
+      } catch (err) {
+        // Offline / network notice
+      }
     }
 
     const current = loadStorage<ProgramItem[]>(STORAGE_KEYS.PROGRAMS, []);
@@ -842,12 +888,27 @@ class DatabaseService {
    * Sessions & Attendance
    */
   async getSessions(): Promise<SessionItem[]> {
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/data?type=sessions', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.sessions)) {
+            saveStorage(STORAGE_KEYS.SESSIONS, json.sessions);
+            return json.sessions;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
     try {
       const res: any = await safeDbCall(() => supabase.from('sessions').select('*'));
       if (res && !res.error && res.data && res.data.length > 0) {
         const mapped: SessionItem[] = res.data.map((s: any) => ({
           id: s.id,
-          name: s.name,
+          name: s.name || 'Clase SBK',
           time: s.start_time ? new Date(s.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Horario programado',
           confirmed: 0,
           capacity: s.capacity_total || 20,
@@ -866,6 +927,21 @@ class DatabaseService {
   }
 
   async createSession(params: { name: string; time: string; capacity: number }): Promise<SessionItem> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'session', payload: params }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.item) {
+        const current = loadStorage<SessionItem[]>(STORAGE_KEYS.SESSIONS, []);
+        saveStorage(STORAGE_KEYS.SESSIONS, [json.item, ...current]);
+        return json.item;
+      }
+      throw new Error(json.error || 'Error al crear la sesión en la base de datos.');
+    }
+
     const org = await this.getPrimaryOrganization();
     let newId = `sess_${Date.now()}`;
 
@@ -875,7 +951,6 @@ class DatabaseService {
           .from('sessions')
           .insert({
             organization_id: org.id,
-            name: params.name,
             capacity_total: params.capacity,
           })
           .select()
@@ -907,12 +982,29 @@ class DatabaseService {
   }
 
   async reserveSession(sessionId: string, userId: string, danceRole: string = 'both'): Promise<{ success: boolean; isWaitlist: boolean; message: string }> {
-    const org = await this.getPrimaryOrganization();
     const sessions = await this.getSessions();
     const target = sessions.find((s) => s.id === sessionId);
-
     if (!target) return { success: false, isWaitlist: false, message: 'Sesión no encontrada.' };
 
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'reservation', payload: { sessionId, userId, danceRole } }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        const updatedSessions = sessions.map((s) => {
+          if (s.id !== sessionId) return s;
+          return json.isWaitlist ? { ...s, waitlist: s.waitlist + 1 } : { ...s, confirmed: s.confirmed + 1 };
+        });
+        saveStorage(STORAGE_KEYS.SESSIONS, updatedSessions);
+        return { success: true, isWaitlist: json.isWaitlist, message: json.message };
+      }
+      return { success: false, isWaitlist: false, message: json.error || 'Error al reservar plaza.' };
+    }
+
+    const org = await this.getPrimaryOrganization();
     const isFull = target.confirmed >= target.capacity;
     const isWaitlist = isFull;
 
@@ -947,15 +1039,30 @@ class DatabaseService {
    * Quests & Challenges
    */
   async getQuests(): Promise<QuestItem[]> {
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/data?type=quests', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.quests)) {
+            saveStorage(STORAGE_KEYS.QUESTS, json.quests);
+            return json.quests;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
     try {
       const res: any = await safeDbCall(() => supabase.from('quests').select('*'));
       if (res && !res.error && res.data && res.data.length > 0) {
         const mapped: QuestItem[] = res.data.map((q: any) => ({
           id: q.id,
           title: q.title,
-          program: 'General',
+          program: q.description || 'General',
           points: q.points_reward || 20,
-          status: 'submitted',
+          status: q.is_active === false ? 'approved' : 'submitted',
           teacher: 'Profesor',
         }));
         saveStorage(STORAGE_KEYS.QUESTS, mapped);
@@ -969,6 +1076,21 @@ class DatabaseService {
   }
 
   async createQuest(params: { title: string; points: number; teacherName: string; teacherId?: string; program?: string }): Promise<QuestItem> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'quest', payload: params }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.item) {
+        const current = loadStorage<QuestItem[]>(STORAGE_KEYS.QUESTS, []);
+        saveStorage(STORAGE_KEYS.QUESTS, [json.item, ...current]);
+        return json.item;
+      }
+      throw new Error(json.error || 'Error al crear el reto en la base de datos.');
+    }
+
     const org = await this.getPrimaryOrganization();
     let newId = `quest_${Date.now()}`;
 
@@ -980,6 +1102,7 @@ class DatabaseService {
             organization_id: org.id,
             created_by_teacher_id: params.teacherId || org.id,
             title: params.title,
+            description: params.program || 'General',
             points_reward: params.points,
           })
           .select()
@@ -1007,6 +1130,13 @@ class DatabaseService {
   }
 
   async approveQuest(questId: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      await fetch('/api/data', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'approve_quest', id: questId }),
+      });
+    }
     const current = loadStorage<QuestItem[]>(STORAGE_KEYS.QUESTS, []);
     const updated = current.map((q) => (q.id === questId ? { ...q, status: 'approved' as const } : q));
     saveStorage(STORAGE_KEYS.QUESTS, updated);
@@ -1016,6 +1146,21 @@ class DatabaseService {
    * Community Posts
    */
   async getCommunityPosts(): Promise<CommunityPostItem[]> {
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/data?type=community_posts', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.communityPosts)) {
+            saveStorage(STORAGE_KEYS.COMMUNITY_POSTS, json.communityPosts);
+            return json.communityPosts;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
     try {
       const res: any = await safeDbCall(() =>
         supabase.from('community_posts').select('*').order('created_at', { ascending: false })
@@ -1023,7 +1168,7 @@ class DatabaseService {
       if (res && !res.error && res.data && res.data.length > 0) {
         const mapped: CommunityPostItem[] = res.data.map((p: any) => ({
           id: p.id,
-          user: 'Miembro de la Escuela',
+          user: 'Miembro Comuny Dance',
           role: 'MIEMBRO',
           time: new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           content: p.content,
@@ -1040,6 +1185,24 @@ class DatabaseService {
   }
 
   async createCommunityPost(content: string, user: { name: string; role: string; id?: string }): Promise<CommunityPostItem> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entity: 'community_post',
+          payload: { content, userId: user.id, userName: user.name, userRole: user.role },
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.item) {
+        const current = loadStorage<CommunityPostItem[]>(STORAGE_KEYS.COMMUNITY_POSTS, []);
+        saveStorage(STORAGE_KEYS.COMMUNITY_POSTS, [json.item, ...current]);
+        return json.item;
+      }
+      throw new Error(json.error || 'Error al publicar en el muro.');
+    }
+
     const org = await this.getPrimaryOrganization();
     let newId = `post_${Date.now()}`;
 

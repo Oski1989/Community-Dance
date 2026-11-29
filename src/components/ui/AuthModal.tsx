@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { dbService } from '@/services/db.service';
 import { emailService } from '@/services/email.service';
@@ -23,6 +23,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+
+  // Clear all form fields whenever modal opens or closes (prevents stale credentials after cancel/logout)
+  useEffect(() => {
+    setEmail('');
+    setPassword('');
+    setFullName('');
+    setConfirmPassword('');
+    setPhone('');
+    setErrorMessage('');
+    setSuccessMessage('');
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -312,11 +323,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
         {/* FORM 1: INICIAR SESIÓN */}
         {activeTab === 'login' && (
-          <form onSubmit={handleLogin} className="space-y-4">
+          <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-gray-300 mb-1">Correo Electrónico</label>
               <input
                 type="email"
+                name="login_email_clean"
+                autoComplete="off"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="tu-correo@ejemplo.com"
@@ -334,6 +347,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
               </div>
               <input
                 type="password"
+                name="login_password_clean"
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
