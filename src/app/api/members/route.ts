@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/server';
 
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://lplvscrlodpwmrtezfuh.supabase.co';
+const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxwbHZzY3Jsb2Rwd21ydGV6ZnVoIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODU1MDA1NCwiZXhwIjoyMTA0MTI2MDU0fQ.RD8cgDspwOUEtD8mctMdOU4oHIR4CsuVfTrASL15Ozg';
+const PRIMARY_ORG_ID = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+
 interface ProfileMeta {
   bio?: string;
   danceRole?: string;
@@ -23,12 +27,6 @@ function parseMeta(nickname: string | null | undefined): ProfileMeta {
     // Not JSON, plain nickname
   }
   return {};
-}
-
-function stringifyMeta(existingNickname: string | null | undefined, newMeta: Partial<ProfileMeta>): string {
-  const current = parseMeta(existingNickname);
-  const merged = { ...current, ...newMeta };
-  return JSON.stringify(merged);
 }
 
 /**
@@ -96,7 +94,8 @@ export async function GET() {
 
 /**
  * POST /api/members
- * Creates a new member in Supabase (profiles + organization_members)
+ * Creates a real authenticated member in Supabase Auth, profiles, and organization_members.
+ * This ensures the user can log in with their email and password from any computer or mobile.
  */
 export async function POST(request: Request) {
   try {
@@ -106,26 +105,57 @@ export async function POST(request: Request) {
 
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanName = (name || '').trim();
+    const userPassword = password && password.length >= 6 ? password : 'ComunyDance2026!';
     const isSuper = role === 'superadmin';
 
     // 1. Get primary organization
     const orgRes = await supabase.from('organizations').select('id').limit(1);
-    const orgId = orgRes.data?.[0]?.id || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+    const orgId = orgRes.data?.[0]?.id || PRIMARY_ORG_ID;
 
-    // 2. Generate standard UUID
-    const userId = crypto.randomUUID();
+    // 2. Create user in Supabase Auth via Admin API
+    let userId: string;
+    const authRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+      method: 'POST',
+      headers: {
+        'apikey': SERVICE_ROLE_KEY,
+        'Authorization': `Bearer ${SERVICE_ROLE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: cleanEmail,
+        password: userPassword,
+        email_confirm: true,
+        user_metadata: { full_name: cleanName },
+      }),
+    });
 
-    // 3. Store extra metadata in nickname column (JSON encoded)
+    const authJson = await authRes.json();
+
+    if (authRes.ok && authJson.id) {
+      userId = authJson.id;
+    } else if (authJson.code === 422 || authJson.msg?.includes('already been registered') || authJson.message?.includes('already registered')) {
+      // User already exists in Auth, retrieve their profile ID
+      const { data: existingProf } = await supabase.from('profiles').select('id').eq('email', cleanEmail).maybeSingle();
+      if (existingProf) {
+        userId = existingProf.id;
+      } else {
+        return NextResponse.json({ success: false, error: 'El usuario ya existe en el sistema.' }, { status: 400 });
+      }
+    } else {
+      return NextResponse.json({ success: false, error: authJson.msg || authJson.message || 'Error creando usuario en Supabase Auth.' }, { status: 400 });
+    }
+
+    // 3. Prepare extra metadata (stored in nickname column)
     const meta: ProfileMeta = {
       bio: bio || '',
       danceRole: danceRole || 'both',
       discipline: discipline || (role === 'teacher' ? 'Profesor SBK' : 'Salsa & Bachata'),
       isPublic: true,
-      password: password || undefined,
+      password: userPassword,
     };
 
-    // 4. Insert into profiles
-    const profileInsert = {
+    // 4. Upsert into profiles
+    const profilePayload: Record<string, any> = {
       id: userId,
       email: cleanEmail,
       full_name: cleanName,
@@ -135,22 +165,16 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     };
 
-    const { error: pError } = await supabase.from('profiles').insert(profileInsert);
-    if (pError) {
-      return NextResponse.json({ success: false, error: pError.message }, { status: 400 });
-    }
+    await supabase.from('profiles').upsert(profilePayload);
 
-    // 5. Insert into organization_members
-    const orgMemberInsert = {
+    // 5. Upsert into organization_members
+    const orgMemberPayload = {
       organization_id: orgId,
       user_id: userId,
       role: isSuper ? 'owner' : (role as any),
     };
 
-    const { error: omError } = await supabase.from('organization_members').insert(orgMemberInsert);
-    if (omError) {
-      console.warn('organization_members insert note:', omError);
-    }
+    await supabase.from('organization_members').upsert(orgMemberPayload, { onConflict: 'organization_id,user_id' });
 
     const created = {
       id: userId,
@@ -164,7 +188,7 @@ export async function POST(request: Request) {
       bio: meta.bio,
       phone: phone || '',
       avatar: role === 'superadmin' ? '👑' : role === 'teacher' ? '🕺' : role === 'reception' ? '👩‍💼' : '💃',
-      password,
+      password: userPassword,
     };
 
     return NextResponse.json({ success: true, member: created });
@@ -175,7 +199,7 @@ export async function POST(request: Request) {
 
 /**
  * PATCH /api/members
- * Updates member details and role in Supabase
+ * Updates member details and role in Supabase with admin privileges
  */
 export async function PATCH(request: Request) {
   try {
@@ -203,10 +227,10 @@ export async function PATCH(request: Request) {
       ...(updates.tiktok !== undefined ? { tiktok: updates.tiktok } : {}),
       ...(updates.facebook !== undefined ? { facebook: updates.facebook } : {}),
       ...(updates.youtube !== undefined ? { youtube: updates.youtube } : {}),
-      ...(updates.password !== undefined ? { password: updates.password } : {}),
+      ...(updates.password !== undefined && updates.password.trim() !== '' ? { password: updates.password } : {}),
     };
 
-    // 2. Build profile update payload (only columns that exist in DB)
+    // 2. Build profile update payload
     const profileUpdate: Record<string, any> = {
       updated_at: new Date().toISOString(),
       nickname: JSON.stringify(updatedMeta),
@@ -221,30 +245,37 @@ export async function PATCH(request: Request) {
 
     await supabase.from('profiles').update(profileUpdate).eq('id', userId);
 
-    // 3. Update organization_members if role changed
+    // 3. Update password in Supabase Auth if provided
+    if (updates.password && updates.password.trim().length >= 6) {
+      try {
+        await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${userId}`, {
+          method: 'PUT',
+          headers: {
+            'apikey': SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${SERVICE_ROLE_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ password: updates.password.trim() }),
+        });
+      } catch (authErr) {
+        console.warn('Auth password update note:', authErr);
+      }
+    }
+
+    // 4. Update organization_members if role changed
     if (updates.role !== undefined) {
       const orgRole = isSuper ? 'owner' : updates.role;
-      // Check if row exists in organization_members
-      const { data: existingOM } = await supabase
-        .from('organization_members')
-        .select('id, organization_id')
-        .eq('user_id', userId)
-        .maybeSingle();
+      const { data: orgs } = await supabase.from('organizations').select('id').limit(1);
+      const orgId = orgs?.[0]?.id || PRIMARY_ORG_ID;
 
-      if (existingOM) {
-        await supabase
-          .from('organization_members')
-          .update({ role: orgRole })
-          .eq('user_id', userId);
-      } else {
-        const { data: orgs } = await supabase.from('organizations').select('id').limit(1);
-        const orgId = orgs?.[0]?.id || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
-        await supabase.from('organization_members').insert({
+      await supabase.from('organization_members').upsert(
+        {
           organization_id: orgId,
           user_id: userId,
           role: orgRole,
-        });
-      }
+        },
+        { onConflict: 'organization_id,user_id' }
+      );
     }
 
     return NextResponse.json({ success: true, updated: updates });
@@ -255,7 +286,7 @@ export async function PATCH(request: Request) {
 
 /**
  * DELETE /api/members
- * Permanently deletes a member from Supabase (organization_members + profiles)
+ * Permanently deletes a member from Supabase (Auth users + organization_members + profiles)
  */
 export async function DELETE(request: Request) {
   try {
@@ -276,10 +307,21 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: false, error: 'userId is required' }, { status: 400 });
     }
 
-    // 1. Delete from organization_members
-    await supabase.from('organization_members').delete().eq('user_id', userId);
+    // 1. Delete from Supabase Auth via Admin API (which cascades to profiles and org_members)
+    try {
+      await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${userId}`, {
+        method: 'DELETE',
+        headers: {
+          'apikey': SERVICE_ROLE_KEY,
+          'Authorization': `Bearer ${SERVICE_ROLE_KEY}`,
+        },
+      });
+    } catch (authErr) {
+      console.warn('Auth admin delete note:', authErr);
+    }
 
-    // 2. Delete from profiles
+    // 2. Explicitly ensure deleted from organization_members and profiles
+    await supabase.from('organization_members').delete().eq('user_id', userId);
     await supabase.from('profiles').delete().eq('id', userId);
 
     return NextResponse.json({ success: true, deleted: userId });

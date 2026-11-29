@@ -351,15 +351,20 @@ export default function HomePage() {
 
           if (profData?.full_name) name = profData.full_name;
 
-          const bio = profData?.bio || '';
+          let meta: any = {};
+          if (profData?.nickname && profData.nickname.startsWith('{') && profData.nickname.endsWith('}')) {
+            try { meta = JSON.parse(profData.nickname); } catch {}
+          }
+
+          const bio = meta.bio || profData?.bio || '';
           const phone = profData?.phone || '';
-          const birthdate = profData?.birthdate || '';
-          const danceRole = profData?.dance_role || 'both';
-          const instagram = profData?.instagram || '';
-          const tiktok = profData?.tiktok || '';
-          const facebook = profData?.facebook || '';
-          const youtube = profData?.youtube || '';
-          const showInRankings = profData?.show_in_rankings ?? true;
+          const birthdate = meta.birthdate || profData?.birthdate || '';
+          const danceRole = meta.danceRole || profData?.dance_role || 'both';
+          const instagram = meta.instagram || '';
+          const tiktok = meta.tiktok || '';
+          const facebook = meta.facebook || '';
+          const youtube = meta.youtube || '';
+          const showInRankings = meta.isPublic ?? (profData?.show_in_rankings ?? true);
           const avatarUrl = profData?.avatar_url || '';
 
           setCurrentUser({

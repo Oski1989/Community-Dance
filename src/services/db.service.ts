@@ -88,7 +88,7 @@ const STORAGE_KEYS = {
 
 // Default bootstrap superadmin account
 const BOOTSTRAP_SUPERADMIN: UserProfile = {
-  id: '11111111-1111-1111-1111-111111111111',
+  id: 'ee1c44a2-b0eb-49f7-bf1c-af16512cad0f',
   name: 'SuperAdmin Global',
   email: 'superadmin@comunydance.com',
   password: 'PlazaDance2026!',
@@ -104,7 +104,7 @@ const BOOTSTRAP_SUPERADMIN: UserProfile = {
 // Default seed accounts — one per privilege level matching Supabase records
 const SEED_ACCOUNTS: UserProfile[] = [
   {
-    id: '22222222-2222-2222-2222-222222222222',
+    id: '054bebc0-219d-4337-9a8d-6300eeff24f0',
     name: 'Director General',
     email: 'director@comunydance.com',
     password: 'Director2026!',
@@ -117,7 +117,7 @@ const SEED_ACCOUNTS: UserProfile[] = [
     bio: 'Director general de plataforma y gestión',
   },
   {
-    id: '41933bfc-4573-44c5-94bf-48776a0b4732',
+    id: '4cfebfa1-4cb6-4535-8a75-dbc8e3c17b30',
     name: 'Administrador',
     email: 'admin@comunydance.com',
     password: 'Admin2026!',
@@ -130,7 +130,7 @@ const SEED_ACCOUNTS: UserProfile[] = [
     bio: 'Administrador del sistema Comuny Dance',
   },
   {
-    id: '33333333-3333-3333-3333-333333333333',
+    id: '9ca23ccf-2672-433a-b78d-0ca4dc331198',
     name: 'Profesor SBK',
     email: 'profesor@comunydance.com',
     password: 'Profesor2026!',
@@ -143,7 +143,7 @@ const SEED_ACCOUNTS: UserProfile[] = [
     bio: 'Profesor de ritmos latinos y formación',
   },
   {
-    id: '44444444-4444-4444-4444-444444444444',
+    id: 'ed783884-cbf0-40cd-a80f-550330923c67',
     name: 'Recepción & Soporte',
     email: 'recepcion@comunydance.com',
     password: 'Recepcion2026!',
@@ -156,7 +156,7 @@ const SEED_ACCOUNTS: UserProfile[] = [
     bio: 'Atención a la comunidad y soporte',
   },
   {
-    id: '55555555-5555-5555-5555-555555555555',
+    id: '7440c279-bc49-4047-ba6e-cc54ae22942e',
     name: 'Bailarín / Alumno',
     email: 'alumno@comunydance.com',
     password: 'Alumno2026!',
