@@ -480,34 +480,29 @@ class DatabaseService {
     const cleanName = params.name.trim();
     const role = params.role || 'student';
 
-    // 1. Browser: call server API route for reliable Supabase persistence
+    // ✅ ONLY use the server API route — it creates real Supabase Auth accounts
+    // so users can log in from any device (mobile, tablet, another computer).
+    // Never fall back to a local UUID because that would NOT create an auth account.
     if (typeof window !== 'undefined') {
-      try {
-        const res = await fetch('/api/members', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(params),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.success && json.member) {
-            const currentList = loadStorage<UserProfile[]>(STORAGE_KEYS.MEMBERS, []);
-            const updatedList = [json.member, ...currentList.filter((m) => m.id !== json.member.id)];
-            saveStorage(STORAGE_KEYS.MEMBERS, updatedList);
-            return json.member;
-          }
-        }
-      } catch (apiErr) {
-        // Fallback to direct client call
+      const res = await fetch('/api/members', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.member) {
+        const currentList = loadStorage<UserProfile[]>(STORAGE_KEYS.MEMBERS, []);
+        const updatedList = [json.member, ...currentList.filter((m) => m.id !== json.member.id)];
+        saveStorage(STORAGE_KEYS.MEMBERS, updatedList);
+        return json.member;
       }
+      // Surface the real error to the UI instead of silently falling back
+      throw new Error(json.error || `Error al crear usuario (HTTP ${res.status}). Comprueba la conexión con Supabase.`);
     }
 
-    // 2. Direct Supabase / offline fallback
+    // Server-side only fallback (SSR / test runner) — uses direct Supabase admin
     const org = await this.getPrimaryOrganization();
     const isSuper = role === 'superadmin';
-    const generatedId = typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : '00000000-0000-0000-0000-' + Date.now().toString().padStart(12, '0');
 
     const meta = {
       bio: params.bio || '',
@@ -517,32 +512,33 @@ class DatabaseService {
       password: params.password,
     };
 
-    try {
-      await safeDbCall(() =>
-        supabase.from('profiles').upsert({
-          id: generatedId,
-          email: cleanEmail,
-          full_name: cleanName,
-          system_role: isSuper ? 'superadmin' : 'user',
-          nickname: JSON.stringify(meta),
-          phone: params.phone || null,
-          updated_at: new Date().toISOString(),
-        })
-      );
+    // On server: insert via service-role to get a placeholder (tests only)
+    const generatedId = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : '00000000-0000-0000-0000-' + Date.now().toString().padStart(12, '0');
 
-      await safeDbCall(() =>
-        supabase.from('organization_members').upsert(
-          {
-            organization_id: org.id,
-            user_id: generatedId,
-            role: isSuper ? 'owner' : (role as any),
-          },
-          { onConflict: 'organization_id,user_id' }
-        )
-      );
-    } catch (err) {
-      // Offline / network notice
-    }
+    await safeDbCall(() =>
+      supabase.from('profiles').upsert({
+        id: generatedId,
+        email: cleanEmail,
+        full_name: cleanName,
+        system_role: isSuper ? 'superadmin' : 'user',
+        nickname: JSON.stringify(meta),
+        phone: params.phone || null,
+        updated_at: new Date().toISOString(),
+      })
+    );
+
+    await safeDbCall(() =>
+      supabase.from('organization_members').upsert(
+        {
+          organization_id: org.id,
+          user_id: generatedId,
+          role: isSuper ? 'owner' : (role as any),
+        },
+        { onConflict: 'organization_id,user_id' }
+      )
+    );
 
     const newMember: UserProfile = {
       id: generatedId,

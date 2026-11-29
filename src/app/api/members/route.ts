@@ -112,37 +112,58 @@ export async function POST(request: Request) {
     const orgRes = await supabase.from('organizations').select('id').limit(1);
     const orgId = orgRes.data?.[0]?.id || PRIMARY_ORG_ID;
 
-    // 2. Create user in Supabase Auth via Admin API
+    // 2. Create user in Supabase Auth via Admin API (with 1 automatic retry on 500)
     let userId: string;
-    const authRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
-      method: 'POST',
-      headers: {
-        'apikey': SERVICE_ROLE_KEY,
-        'Authorization': `Bearer ${SERVICE_ROLE_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        email: cleanEmail,
-        password: userPassword,
-        email_confirm: true,
-        user_metadata: { full_name: cleanName },
-      }),
-    });
 
-    const authJson = await authRes.json();
+    const callAuthAdmin = async (retries = 2): Promise<{ ok: boolean; json: any }> => {
+      for (let attempt = 0; attempt < retries; attempt++) {
+        try {
+          const r = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+            method: 'POST',
+            headers: {
+              'apikey': SERVICE_ROLE_KEY,
+              'Authorization': `Bearer ${SERVICE_ROLE_KEY}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              email: cleanEmail,
+              password: userPassword,
+              email_confirm: true,
+              user_metadata: { full_name: cleanName },
+            }),
+          });
+          const j = await r.json();
+          if (r.ok || j.code !== 500) return { ok: r.ok, json: j };
+          // Server error — wait 800ms and retry
+          await new Promise<void>(res => setTimeout(res, 800));
+        } catch (fetchErr: any) {
+          if (attempt === retries - 1) return { ok: false, json: { msg: `Red: ${fetchErr.message}` } };
+          await new Promise<void>(res => setTimeout(res, 800));
+        }
+      }
+      return { ok: false, json: { msg: 'Supabase Auth no disponible tras reintentos.' } };
+    };
 
-    if (authRes.ok && authJson.id) {
+    const { ok: authOk, json: authJson } = await callAuthAdmin();
+
+    if (authOk && authJson.id) {
       userId = authJson.id;
-    } else if (authJson.code === 422 || authJson.msg?.includes('already been registered') || authJson.message?.includes('already registered')) {
-      // User already exists in Auth, retrieve their profile ID
+    } else if (
+      authJson.code === 422 ||
+      authJson.msg?.includes('already been registered') ||
+      authJson.message?.includes('already registered') ||
+      authJson.error_code === 'email_exists'
+    ) {
+      // User already exists in Auth — retrieve their existing profile
       const { data: existingProf } = await supabase.from('profiles').select('id').eq('email', cleanEmail).maybeSingle();
       if (existingProf) {
         userId = existingProf.id;
       } else {
-        return NextResponse.json({ success: false, error: 'El usuario ya existe en el sistema.' }, { status: 400 });
+        return NextResponse.json({ success: false, error: 'El email ya está registrado pero no tiene perfil vinculado. Contacta al administrador.' }, { status: 400 });
       }
     } else {
-      return NextResponse.json({ success: false, error: authJson.msg || authJson.message || 'Error creando usuario en Supabase Auth.' }, { status: 400 });
+      const errorMsg = authJson.msg || authJson.message || authJson.error_description || 'Error creando usuario en Supabase Auth.';
+      return NextResponse.json({ success: false, error: errorMsg }, { status: 400 });
     }
 
     // 3. Prepare extra metadata (stored in nickname column)
