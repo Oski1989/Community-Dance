@@ -580,32 +580,32 @@ class DatabaseService {
       discipline?: string;
       danceRole?: string;
       phone?: string;
+      birthdate?: string;
       bio?: string;
+      instagram?: string;
+      tiktok?: string;
+      facebook?: string;
+      youtube?: string;
       isPublic?: boolean;
       avatarUrl?: string;
     }>
   ): Promise<UserProfile> {
-    // 1. Browser: call server API route for reliable Supabase persistence
+    // 1. Browser: call server API route for reliable Supabase persistence (no silent local fallback)
     if (typeof window !== 'undefined') {
-      try {
-        const res = await fetch('/api/members', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, updates }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.success) {
-            const current = loadStorage<UserProfile[]>(STORAGE_KEYS.MEMBERS, []);
-            const updated = current.map((m) => (m.id === userId ? { ...m, ...updates } : m));
-            saveStorage(STORAGE_KEYS.MEMBERS, updated);
-            const found = updated.find((m) => m.id === userId);
-            if (found) return found;
-          }
-        }
-      } catch (apiErr) {
-        // Fallback to direct client call
+      const res = await fetch('/api/members', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, updates }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        const current = loadStorage<UserProfile[]>(STORAGE_KEYS.MEMBERS, []);
+        const updated = current.map((m) => (m.id === userId ? { ...m, ...updates } : m));
+        saveStorage(STORAGE_KEYS.MEMBERS, updated);
+        const found = updated.find((m) => m.id === userId);
+        return found || ({ id: userId, name: updates.name || 'Usuario', email: updates.email || '', role: updates.role || 'student', status: 'Activo', isPublic: updates.isPublic ?? true, discipline: updates.discipline || 'Salsa & Bachata', ...updates } as UserProfile);
       }
+      throw new Error(json.error || `Error al actualizar el perfil en Supabase (HTTP ${res.status}).`);
     }
 
     // 2. Direct Supabase / fallback update

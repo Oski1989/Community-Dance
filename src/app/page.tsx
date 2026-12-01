@@ -417,6 +417,46 @@ export default function HomePage() {
         setCommunityPosts(dbPosts);
         setSocialEvents(dbSoc);
 
+        // Ensure currentUser & profileForm are populated from authoritative /api/members data
+        if (authData.session?.user) {
+          const matched = dbMembers.find(
+            (m) => m.id === authData.session!.user.id || m.email.toLowerCase() === (authData.session!.user.email || '').toLowerCase()
+          );
+          if (matched) {
+            setCurrentUser({
+              id: matched.id,
+              name: matched.name,
+              email: matched.email,
+              role: matched.role,
+              bio: matched.bio || '',
+              phone: matched.phone || '',
+              birthdate: matched.birthdate || '',
+              danceRole: matched.danceRole || 'both',
+              instagram: matched.instagram || '',
+              tiktok: matched.tiktok || '',
+              facebook: matched.facebook || '',
+              youtube: matched.youtube || '',
+              showInRankings: matched.isPublic ?? true,
+              avatar: matched.avatar || '💃',
+              avatarUrl: matched.avatarUrl || '',
+            });
+            setProfileForm({
+              name: matched.name,
+              bio: matched.bio || '',
+              phone: matched.phone || '',
+              birthdate: matched.birthdate || '',
+              danceRole: matched.danceRole || 'both',
+              instagram: matched.instagram || '',
+              tiktok: matched.tiktok || '',
+              facebook: matched.facebook || '',
+              youtube: matched.youtube || '',
+              showInRankings: matched.isPublic ?? true,
+              avatar: matched.avatar || '💃',
+              avatarUrl: matched.avatarUrl || '',
+            });
+          }
+        }
+
         // Check active cloud database connectivity
         const cloudActive = await dbService.checkCloudConnection();
         setIsCloudConnected(cloudActive);
@@ -498,7 +538,50 @@ export default function HomePage() {
   const handleAuthSuccess = async (user: { id?: string; name: string; email: string; role: string }) => {
     setCurrentUser(user);
     setToastMessage(`👋 Sesión iniciada como ${user.name} (${user.role.toUpperCase()}).`);
-    await fetchMembersFromDB();
+
+    // Fetch fresh members from Supabase and populate profileForm + currentUser completely
+    try {
+      const dbMembers = await dbService.getMembers();
+      setMembers(dbMembers);
+      const matched = dbMembers.find(
+        (m) => (user.id && m.id === user.id) || m.email.toLowerCase() === user.email.toLowerCase()
+      );
+      if (matched) {
+        setCurrentUser({
+          id: matched.id,
+          name: matched.name,
+          email: matched.email,
+          role: matched.role,
+          bio: matched.bio || '',
+          phone: matched.phone || '',
+          birthdate: matched.birthdate || '',
+          danceRole: matched.danceRole || 'both',
+          instagram: matched.instagram || '',
+          tiktok: matched.tiktok || '',
+          facebook: matched.facebook || '',
+          youtube: matched.youtube || '',
+          showInRankings: matched.isPublic ?? true,
+          avatar: matched.avatar || '💃',
+          avatarUrl: matched.avatarUrl || '',
+        });
+        setProfileForm({
+          name: matched.name || user.name,
+          bio: matched.bio || '',
+          phone: matched.phone || '',
+          birthdate: matched.birthdate || '',
+          danceRole: matched.danceRole || 'both',
+          instagram: matched.instagram || '',
+          tiktok: matched.tiktok || '',
+          facebook: matched.facebook || '',
+          youtube: matched.youtube || '',
+          showInRankings: matched.isPublic ?? true,
+          avatar: matched.avatar || '💃',
+          avatarUrl: matched.avatarUrl || '',
+        });
+      }
+    } catch {
+      await fetchMembersFromDB();
+    }
   };
 
   // Handle Open Program Editor

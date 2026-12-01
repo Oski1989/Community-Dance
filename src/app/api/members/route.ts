@@ -10,6 +10,7 @@ interface ProfileMeta {
   danceRole?: string;
   discipline?: string;
   isPublic?: boolean;
+  birthdate?: string;
   instagram?: string;
   tiktok?: string;
   facebook?: string;
@@ -75,6 +76,8 @@ export async function GET() {
         isPublic: meta.isPublic ?? true,
         discipline: meta.discipline || (role === 'teacher' ? 'Profesor SBK' : 'Salsa & Bachata'),
         danceRole: meta.danceRole || 'both',
+        phone: p.phone || '',
+        birthdate: meta.birthdate || '',
         instagram: meta.instagram || '',
         tiktok: meta.tiktok || '',
         facebook: meta.facebook || '',
@@ -244,6 +247,7 @@ export async function PATCH(request: Request) {
       ...(updates.danceRole !== undefined ? { danceRole: updates.danceRole } : {}),
       ...(updates.discipline !== undefined ? { discipline: updates.discipline } : {}),
       ...(updates.isPublic !== undefined ? { isPublic: updates.isPublic } : {}),
+      ...(updates.birthdate !== undefined ? { birthdate: updates.birthdate } : {}),
       ...(updates.instagram !== undefined ? { instagram: updates.instagram } : {}),
       ...(updates.tiktok !== undefined ? { tiktok: updates.tiktok } : {}),
       ...(updates.facebook !== undefined ? { facebook: updates.facebook } : {}),
@@ -264,7 +268,10 @@ export async function PATCH(request: Request) {
       profileUpdate.system_role = isSuper ? 'superadmin' : 'user';
     }
 
-    await supabase.from('profiles').update(profileUpdate).eq('id', userId);
+    const { error: profUpdateErr } = await supabase.from('profiles').update(profileUpdate).eq('id', userId);
+    if (profUpdateErr) {
+      return NextResponse.json({ success: false, error: `Error actualizando perfil: ${profUpdateErr.message}` }, { status: 400 });
+    }
 
     // 3. Update password in Supabase Auth if provided
     if (updates.password && updates.password.trim().length >= 6) {
