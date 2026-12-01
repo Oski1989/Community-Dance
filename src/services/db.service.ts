@@ -32,10 +32,24 @@ export interface ProgramItem {
   modulesCount: number;
   xpPoints: number;
   modules: Array<{ id: string; title: string; videoUrl: string }>;
+  teacherIds?: string[];
+  teacherNames?: string[];
+}
+
+export interface EnrolledStudent {
+  reservationId: string;
+  userId: string;
+  name: string;
+  email: string;
+  avatarUrl?: string;
+  danceRole: string;
+  status: string;
+  attendance: 'present' | 'absent' | 'pending';
 }
 
 export interface SessionItem {
   id: string;
+  groupId?: string;
   name: string;
   time: string;
   confirmed: number;
@@ -43,6 +57,9 @@ export interface SessionItem {
   leaders: number;
   followers: number;
   waitlist: number;
+  teacherIds?: string[];
+  teacherNames?: string[];
+  enrolledStudents?: EnrolledStudent[];
 }
 
 export interface QuestItem {
@@ -794,7 +811,14 @@ class DatabaseService {
     return loadStorage<ProgramItem[]>(STORAGE_KEYS.PROGRAMS, []);
   }
 
-  async createProgram(params: { name: string; discipline: string; level: string; description?: string }): Promise<ProgramItem> {
+  async createProgram(params: {
+    name: string;
+    discipline: string;
+    level: string;
+    description?: string;
+    teacherIds?: string[];
+    teacherNames?: string[];
+  }): Promise<ProgramItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
         method: 'POST',
@@ -886,6 +910,16 @@ class DatabaseService {
     saveStorage(STORAGE_KEYS.PROGRAMS, updated);
   }
 
+  async deleteProgram(programId: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch(`/api/data?entity=program&id=${encodeURIComponent(programId)}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Error al eliminar curso.');
+    }
+    const current = loadStorage<ProgramItem[]>(STORAGE_KEYS.PROGRAMS, []);
+    saveStorage(STORAGE_KEYS.PROGRAMS, current.filter((p) => p.id !== programId));
+  }
+
   /**
    * Sessions & Attendance
    */
@@ -928,7 +962,13 @@ class DatabaseService {
     return loadStorage<SessionItem[]>(STORAGE_KEYS.SESSIONS, []);
   }
 
-  async createSession(params: { name: string; time: string; capacity: number }): Promise<SessionItem> {
+  async createSession(params: {
+    name: string;
+    time: string;
+    capacity: number;
+    teacherIds?: string[];
+    teacherNames?: string[];
+  }): Promise<SessionItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
         method: 'POST',
@@ -981,6 +1021,40 @@ class DatabaseService {
     const updated = [newSession, ...current];
     saveStorage(STORAGE_KEYS.SESSIONS, updated);
     return newSession;
+  }
+
+  async updateSession(sessionId: string, payload: { name: string; time: string; capacity: number; teacherIds?: string[]; teacherNames?: string[] }): Promise<void> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'session', id: sessionId, payload }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Error al actualizar clase.');
+    }
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch(`/api/data?entity=session&id=${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Error al eliminar clase.');
+    }
+    const current = loadStorage<SessionItem[]>(STORAGE_KEYS.SESSIONS, []);
+    saveStorage(STORAGE_KEYS.SESSIONS, current.filter((s) => s.id !== sessionId));
+  }
+
+  async markAttendance(sessionId: string, studentUserId: string, status: 'present' | 'absent'): Promise<void> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'attendance', id: sessionId, payload: { studentUserId, status } }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Error al guardar asistencia.');
+    }
   }
 
   async reserveSession(sessionId: string, userId: string, danceRole: string = 'both'): Promise<{ success: boolean; isWaitlist: boolean; message: string }> {
@@ -1314,18 +1388,91 @@ class DatabaseService {
     return null;
   }
 
-  async nudgeMember(targetUserId: string, emojiType: 'fire' | 'clap'): Promise<{ fires: number; claps: number } | null> {
+  async nudgeMember(
+    targetUserId: string,
+    emojiType: 'fire' | 'clap',
+    fromUser?: { id?: string; name?: string }
+  ): Promise<{ fires: number; claps: number } | null> {
     if (typeof window === 'undefined') return null;
     const res = await fetch('/api/data', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entity: 'nudge_member', payload: { targetUserId, emojiType } }),
+      body: JSON.stringify({
+        entity: 'nudge_member',
+        payload: {
+          targetUserId,
+          emojiType,
+          fromUserId: fromUser?.id || '',
+          fromUserName: fromUser?.name || 'Un compañero',
+        },
+      }),
     });
     const json = await res.json();
     if (res.ok && json.success) {
       return { fires: json.fires, claps: json.claps };
     }
     return null;
+  }
+
+  async updateSocialEvent(id: string, payload: Partial<SocialEventItem>): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'social_event', id, payload }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error al editar evento social.');
+  }
+
+  async deleteSocialEvent(id: string): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const res = await fetch(`/api/data?entity=social_event&id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error al eliminar evento social.');
+    const current = loadStorage<SocialEventItem[]>(STORAGE_KEYS.SOCIAL_EVENTS, []);
+    saveStorage(STORAGE_KEYS.SOCIAL_EVENTS, current.filter((e) => e.id !== id));
+  }
+
+  async updateCommunityPost(id: string, content: string): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'community_post', id, payload: { content } }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error al editar publicación.');
+  }
+
+  async deleteCommunityPost(id: string): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const res = await fetch(`/api/data?entity=community_post&id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error al eliminar publicación.');
+    const current = loadStorage<CommunityPostItem[]>(STORAGE_KEYS.COMMUNITY_POSTS, []);
+    saveStorage(STORAGE_KEYS.COMMUNITY_POSTS, current.filter((p) => p.id !== id));
+  }
+
+  async getNotifications(userId: string): Promise<any[]> {
+    if (typeof window === 'undefined' || !userId) return [];
+    try {
+      const res = await fetch(`/api/data?type=notifications&userId=${encodeURIComponent(userId)}`, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        return Array.isArray(json.notifications) ? json.notifications : [];
+      }
+    } catch {}
+    return [];
+  }
+
+  async markNotificationsRead(userId: string): Promise<void> {
+    if (typeof window === 'undefined' || !userId) return;
+    await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'mark_notifications_read', id: userId }),
+    });
   }
 }
 

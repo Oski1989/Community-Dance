@@ -153,25 +153,33 @@ export default function HomePage() {
   const [newProgramName, setNewProgramName] = useState('');
   const [newProgramDiscipline, setNewProgramDiscipline] = useState('Salsa');
   const [newProgramLevel, setNewProgramLevel] = useState('Iniciación');
+  const [newProgramTeacher1, setNewProgramTeacher1] = useState('');
+  const [newProgramTeacher2, setNewProgramTeacher2] = useState('');
 
   // 3. Quest creation
   const [newQuestTitle, setNewQuestTitle] = useState('');
   const [newQuestPoints, setNewQuestPoints] = useState(20);
 
-  // 4. Community Post creation
+  // 4. Community Post creation / editing
   const [newPostContent, setNewPostContent] = useState('');
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
 
-  // 5. Session creation
+  // 5. Session creation / editing & attendance expansion
   const [newSessionName, setNewSessionName] = useState('');
   const [newSessionTime, setNewSessionTime] = useState('19:00 - 20:00');
   const [newSessionCapacity, setNewSessionCapacity] = useState(20);
+  const [newSessionTeacher1, setNewSessionTeacher1] = useState('');
+  const [newSessionTeacher2, setNewSessionTeacher2] = useState('');
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
 
-  // 6. Social Event creation
+  // 6. Social Event creation / editing
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDate, setNewEventDate] = useState('Este Viernes, 23:00 - 03:00');
   const [newEventLocation, setNewEventLocation] = useState('Sala Social Comuny Dance');
   const [newEventPrice, setNewEventPrice] = useState('10 € (Incluye consumición)');
   const [newEventDescription, setNewEventDescription] = useState('Fiesta social SBK abierta para todos los niveles.');
+  const [editingSocialEventId, setEditingSocialEventId] = useState<string | null>(null);
 
   // Helper: Upload avatar image file or fallback to compressed Data URL
   const uploadAvatarFile = async (file: File): Promise<string | null> => {
@@ -455,6 +463,8 @@ export default function HomePage() {
               avatarUrl: matched.avatarUrl || '',
             });
           }
+          const dbNotifs = await dbService.getNotifications(authData.session.user.id);
+          setNotifications(dbNotifs);
         }
 
         // Check active cloud database connectivity
@@ -580,6 +590,10 @@ export default function HomePage() {
           avatarUrl: matched.avatarUrl || '',
         });
       }
+      if (user.id || matched?.id) {
+        const dbNotifs = await dbService.getNotifications((user.id || matched?.id)!);
+        setNotifications(dbNotifs);
+      }
     } catch {
       await fetchMembersFromDB();
     }
@@ -659,9 +673,13 @@ export default function HomePage() {
     }
   };
 
-  // Handle Reservation with Database
+  // Handle Reservation with Database (Only students can enroll)
   const handleReserve = async (sessionId: string) => {
     if (!requireAuth() || !currentUser?.id) return;
+    if (currentUser.role !== 'student') {
+      setToastMessage('⚠️ Solo los alumnos pueden inscribirse en las clases.');
+      return;
+    }
     try {
       const res = await dbService.reserveSession(
         sessionId,
@@ -676,6 +694,34 @@ export default function HomePage() {
     }
   };
 
+  // Helper: Resolve 1 or 2 selected teachers into { teacherIds, teacherNames }
+  const resolveTeachers = (t1: string, t2: string) => {
+    const ids = [t1, t2].filter((id, idx, arr) => id && arr.indexOf(id) === idx).slice(0, 2);
+    if (ids.length === 0 && currentUser?.role === 'teacher' && currentUser.id) {
+      ids.push(currentUser.id);
+    }
+    const names = ids.map((id) => members.find((m) => m.id === id)?.name || currentUser?.name || 'Profesor');
+    return { teacherIds: ids, teacherNames: names };
+  };
+
+  const canEditProgram = (prog: ProgramItem) => {
+    if (!currentUser) return false;
+    if (currentUser.role === 'superadmin') return true;
+    if (currentUser.role === 'teacher' && currentUser.id) {
+      return (prog.teacherIds || []).includes(currentUser.id);
+    }
+    return false;
+  };
+
+  const canEditSession = (sess: SessionItem) => {
+    if (!currentUser) return false;
+    if (currentUser.role === 'superadmin') return true;
+    if (currentUser.role === 'teacher' && currentUser.id) {
+      return (sess.teacherIds || []).includes(currentUser.id);
+    }
+    return false;
+  };
+
   // Create Program in Database
   const handleCreateProgram = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -683,38 +729,62 @@ export default function HomePage() {
     setErrorMessage('');
 
     try {
+      const { teacherIds, teacherNames } = resolveTeachers(newProgramTeacher1, newProgramTeacher2);
       const created = await dbService.createProgram({
         name: newProgramName,
         discipline: newProgramDiscipline,
         level: newProgramLevel,
+        teacherIds,
+        teacherNames,
       });
 
       setPrograms((prev) => [created, ...prev]);
       setNewProgramName('');
+      setNewProgramTeacher1('');
+      setNewProgramTeacher2('');
       setIsModalOpen(false);
-      setToastMessage(`🎉 Programa "${created.name}" guardado en la base de datos.`);
+      setToastMessage(`🎉 Curso "${created.name}" guardado en Supabase.`);
     } catch (err: any) {
       setErrorMessage(err.message || 'Error al guardar programa en base de datos.');
     }
   };
 
-  // Create Session in Database
+  // Create or Update Session in Database
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth() || !newSessionName.trim()) return;
     setErrorMessage('');
 
     try {
-      const created = await dbService.createSession({
-        name: newSessionName,
-        time: newSessionTime,
-        capacity: Number(newSessionCapacity) || 20,
-      });
+      const { teacherIds, teacherNames } = resolveTeachers(newSessionTeacher1, newSessionTeacher2);
+      if (editingSessionId) {
+        await dbService.updateSession(editingSessionId, {
+          name: newSessionName,
+          time: newSessionTime,
+          capacity: Number(newSessionCapacity) || 20,
+          teacherIds,
+          teacherNames,
+        });
+        const refreshed = await dbService.getSessions();
+        setSessions(refreshed);
+        setToastMessage(`✏️ Clase "${newSessionName}" actualizada en Supabase.`);
+      } else {
+        const created = await dbService.createSession({
+          name: newSessionName,
+          time: newSessionTime,
+          capacity: Number(newSessionCapacity) || 20,
+          teacherIds,
+          teacherNames,
+        });
+        setSessions((prev) => [created, ...prev]);
+        setToastMessage(`📅 Clase "${created.name}" programada exitosamente en la BD.`);
+      }
 
-      setSessions((prev) => [created, ...prev]);
       setNewSessionName('');
+      setNewSessionTeacher1('');
+      setNewSessionTeacher2('');
+      setEditingSessionId(null);
       setIsModalOpen(false);
-      setToastMessage(`📅 Clase "${created.name}" programada exitosamente en la BD.`);
     } catch (err: any) {
       setErrorMessage(err.message || 'Error al programar clase.');
     }
@@ -744,52 +814,80 @@ export default function HomePage() {
     }
   };
 
-  // Create Community Post in Database
+  // Create or Update Community Post in Database
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth() || !newPostContent.trim()) return;
     setErrorMessage('');
 
     try {
-      const created = await dbService.createCommunityPost(newPostContent, {
-        name: currentUser?.name || 'Usuario',
-        role: currentUser?.role || 'student',
-        id: currentUser?.id,
-      });
+      if (editingPostId) {
+        await dbService.updateCommunityPost(editingPostId, newPostContent);
+        setCommunityPosts((prev) =>
+          prev.map((p) => (p.id === editingPostId ? { ...p, content: newPostContent } : p))
+        );
+        setToastMessage('✏️ Publicación actualizada en Supabase.');
+      } else {
+        const created = await dbService.createCommunityPost(newPostContent, {
+          name: currentUser?.name || 'Usuario',
+          role: currentUser?.role || 'student',
+          id: currentUser?.id,
+        });
+        setCommunityPosts((prev) => [created, ...prev]);
+        setToastMessage('💬 Publicación guardada en la base de datos.');
+      }
 
-      setCommunityPosts((prev) => [created, ...prev]);
       setNewPostContent('');
+      setEditingPostId(null);
       setIsModalOpen(false);
-      setToastMessage(`💬 Publicación guardada en la base de datos.`);
     } catch (err: any) {
       setErrorMessage(err.message || 'Error al publicar en base de datos.');
     }
   };
 
-  // Create Social Event in Database
+  // Create or Update Social Event in Database
   const handleCreateSocialEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth() || !newEventTitle.trim()) return;
     setErrorMessage('');
 
     try {
-      const created = await dbService.createSocialEvent({
-        title: newEventTitle,
-        date: newEventDate,
-        location: newEventLocation,
-        price: newEventPrice,
-        description: newEventDescription,
-        organizer: activeOrgName,
-        badge: 'Social SBK',
-        userId: currentUser?.id,
-      });
+      if (editingSocialEventId) {
+        await dbService.updateSocialEvent(editingSocialEventId, {
+          title: newEventTitle,
+          date: newEventDate,
+          location: newEventLocation,
+          price: newEventPrice,
+          description: newEventDescription,
+        });
+        setSocialEvents((prev) =>
+          prev.map((ev) =>
+            ev.id === editingSocialEventId
+              ? { ...ev, title: newEventTitle, date: newEventDate, location: newEventLocation, price: newEventPrice, description: newEventDescription }
+              : ev
+          )
+        );
+        setToastMessage(`✏️ Evento "${newEventTitle}" actualizado en Supabase.`);
+      } else {
+        const created = await dbService.createSocialEvent({
+          title: newEventTitle,
+          date: newEventDate,
+          location: newEventLocation,
+          price: newEventPrice,
+          description: newEventDescription,
+          organizer: activeOrgName,
+          badge: 'Social SBK',
+          userId: currentUser?.id,
+        });
+        setSocialEvents((prev) => [created, ...prev]);
+        setToastMessage(`🎉 Evento Social "${created.title}" guardado en Supabase.`);
+      }
 
-      setSocialEvents((prev) => [created, ...prev]);
       setNewEventTitle('');
+      setEditingSocialEventId(null);
       setIsModalOpen(false);
-      setToastMessage(`🎉 Evento Social "${created.title}" guardado en la base de datos.`);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Error al crear evento social.');
+      setErrorMessage(err.message || 'Error al guardar evento social.');
     }
   };
 
@@ -893,7 +991,14 @@ export default function HomePage() {
         isCloudConnected={isCloudConnected}
         onCloudHelpClick={() => setIsCloudModalOpen(true)}
         onTabChange={setActiveTab}
-        onNotificationsClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+        onNotificationsClick={async () => {
+          const nextOpen = !isNotificationsOpen;
+          setIsNotificationsOpen(nextOpen);
+          if (nextOpen && currentUser?.id) {
+            const dbNotifs = await dbService.getNotifications(currentUser.id);
+            setNotifications(dbNotifs);
+          }
+        }}
         onLoginClick={() => setIsAuthModalOpen(true)}
         onLogoutClick={handleLogout}
         onMobileMenuToggle={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
@@ -1307,7 +1412,12 @@ export default function HomePage() {
                           <span className="badge badge-purple">{prog.discipline}</span>
                           <span className="badge badge-cyan">{prog.level}</span>
                         </div>
-                        <h3 className="font-heading font-bold text-lg text-white mb-2">{prog.name}</h3>
+                        <h3 className="font-heading font-bold text-lg text-white mb-1">{prog.name}</h3>
+                        {prog.teacherNames && prog.teacherNames.length > 0 && (
+                          <p className="text-[11px] text-cyan-300 font-semibold mb-2">
+                            👨‍🏫 {prog.teacherNames.join(' & ')}
+                          </p>
+                        )}
                         <p className="text-xs text-gray-400 mb-4 line-clamp-2 leading-relaxed">{prog.description}</p>
                         <div className="space-y-1.5 pt-3 border-t border-gray-800">
                           <span className="text-[11px] font-semibold text-purple-300 block">
@@ -1322,15 +1432,32 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      <div className="pt-4 mt-4 border-t border-gray-800 flex items-center justify-between">
+                      <div className="pt-4 mt-4 border-t border-gray-800 flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs text-amber-400 font-semibold">+{prog.xpPoints} Pts XP</span>
-                        {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'owner' || currentUser.role === 'superadmin') && (
-                          <button
-                            onClick={() => handleOpenProgramEditor(prog)}
-                            className="btn-secondary text-xs py-1 px-3"
-                          >
-                            ✏️ Editar Temario
-                          </button>
+                        {canEditProgram(prog) && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => handleOpenProgramEditor(prog)}
+                              className="btn-secondary text-xs py-1 px-2.5"
+                            >
+                              ✏️ Editar
+                            </button>
+                            <button
+                              onClick={async () => {
+                                if (!confirm(`¿Eliminar el curso "${prog.name}"?`)) return;
+                                try {
+                                  await dbService.deleteProgram(prog.id);
+                                  setPrograms((prev) => prev.filter((p) => p.id !== prog.id));
+                                  setToastMessage(`🗑️ Curso "${prog.name}" eliminado.`);
+                                } catch (err: any) {
+                                  setToastMessage(`❌ ${err.message}`);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold transition"
+                            >
+                              🗑️
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1400,30 +1527,185 @@ export default function HomePage() {
               ) : (
                 <div className="glass-panel p-6 space-y-4">
                   <h2 className="font-heading font-bold text-lg text-white">Listado de Sesiones Activas</h2>
-                  <div className="space-y-3">
-                    {sessions.map((sess) => (
-                      <div key={sess.id} className="p-4 rounded-xl bg-gray-900 border border-gray-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                        <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="badge badge-purple">{sess.time}</span>
-                            <span className="text-xs text-gray-400">Aforo: {sess.capacity} plazas</span>
-                            {sess.waitlist > 0 && <span className="badge badge-amber">Lista de espera: {sess.waitlist}</span>}
+                  <div className="space-y-4">
+                    {sessions.map((sess) => {
+                      const isExpanded = expandedSessionId === sess.id;
+                      const canPassAttendance =
+                        currentUser &&
+                        (currentUser.role === 'superadmin' ||
+                          currentUser.role === 'owner' ||
+                          currentUser.role === 'admin' ||
+                          currentUser.role === 'reception' ||
+                          canEditSession(sess));
+                      const enrolled = sess.enrolledStudents || [];
+                      return (
+                        <div key={sess.id} className="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
+                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap mb-1">
+                                <span className="badge badge-purple">{sess.time}</span>
+                                <span className="text-xs text-gray-400">Aforo: {sess.capacity} plazas</span>
+                                {sess.waitlist > 0 && <span className="badge badge-amber">Lista de espera: {sess.waitlist}</span>}
+                              </div>
+                              <h3 className="font-bold text-white text-base">{sess.name}</h3>
+                              {sess.teacherNames && sess.teacherNames.length > 0 && (
+                                <p className="text-[11px] text-cyan-300 font-semibold mt-0.5">
+                                  👨‍🏫 {sess.teacherNames.join(' & ')}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs text-gray-300 mr-1">
+                                Inscritos: <strong className="text-emerald-400">{sess.confirmed}</strong>
+                              </span>
+
+                              {(!currentUser || currentUser.role === 'student') ? (
+                                <button
+                                  onClick={() => handleReserve(sess.id)}
+                                  className="btn-primary text-xs"
+                                >
+                                  Inscribirse
+                                </button>
+                              ) : (
+                                <span className="text-[11px] px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-gray-400">
+                                  Inscripción solo alumnos
+                                </span>
+                              )}
+
+                              {canPassAttendance && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedSessionId(isExpanded ? null : sess.id)}
+                                  className="btn-secondary text-xs py-1 px-2.5"
+                                >
+                                  📋 Lista ({enrolled.length})
+                                </button>
+                              )}
+
+                              {canEditSession(sess) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingSessionId(sess.id);
+                                      setNewSessionName(sess.name);
+                                      setNewSessionTime(sess.time);
+                                      setNewSessionCapacity(sess.capacity);
+                                      setNewSessionTeacher1(sess.teacherIds?.[0] || '');
+                                      setNewSessionTeacher2(sess.teacherIds?.[1] || '');
+                                      setModalType('session');
+                                      setIsModalOpen(true);
+                                    }}
+                                    className="btn-secondary text-xs py-1 px-2.5"
+                                  >
+                                    ✏️
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!confirm(`¿Eliminar la clase "${sess.name}"?`)) return;
+                                      try {
+                                        await dbService.deleteSession(sess.id);
+                                        setSessions((prev) => prev.filter((s) => s.id !== sess.id));
+                                        setToastMessage(`🗑️ Clase "${sess.name}" eliminada.`);
+                                      } catch (err: any) {
+                                        setToastMessage(`❌ ${err.message}`);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold transition"
+                                  >
+                                    🗑️
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
-                          <h3 className="font-bold text-white text-base">{sess.name}</h3>
+
+                          {/* Enrolled Students & Attendance List */}
+                          {isExpanded && canPassAttendance && (
+                            <div className="pt-3 border-t border-gray-800 space-y-2">
+                              <p className="text-xs font-semibold text-purple-300">
+                                📋 Alumnos inscritos — Tomar Lista:
+                              </p>
+                              {enrolled.length === 0 ? (
+                                <p className="text-xs text-gray-500 italic">Aún no hay alumnos inscritos en esta clase.</p>
+                              ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                  {enrolled.map((stu) => (
+                                    <div
+                                      key={stu.reservationId}
+                                      className="p-2.5 rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2"
+                                    >
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-semibold text-white truncate">{stu.name}</p>
+                                        <p className="text-[10px] text-gray-400 truncate">
+                                          {stu.danceRole === 'leader' ? 'Leader' : stu.danceRole === 'follower' ? 'Follower' : 'Ambos'} • {stu.status === 'waitlist' ? 'Espera' : 'Confirmado'}
+                                        </p>
+                                      </div>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            await dbService.markAttendance(sess.id, stu.userId, 'present');
+                                            setSessions((prev) =>
+                                              prev.map((s) =>
+                                                s.id === sess.id
+                                                  ? {
+                                                      ...s,
+                                                      enrolledStudents: (s.enrolledStudents || []).map((x) =>
+                                                        x.userId === stu.userId ? { ...x, attendance: 'present' } : x
+                                                      ),
+                                                    }
+                                                  : s
+                                              )
+                                            );
+                                            setToastMessage(`✅ ${stu.name} marcado como PRESENTE.`);
+                                          }}
+                                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                                            stu.attendance === 'present'
+                                              ? 'bg-emerald-600 text-white border-emerald-400'
+                                              : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                                          }`}
+                                        >
+                                          ✅ Presente
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            await dbService.markAttendance(sess.id, stu.userId, 'absent');
+                                            setSessions((prev) =>
+                                              prev.map((s) =>
+                                                s.id === sess.id
+                                                  ? {
+                                                      ...s,
+                                                      enrolledStudents: (s.enrolledStudents || []).map((x) =>
+                                                        x.userId === stu.userId ? { ...x, attendance: 'absent' } : x
+                                                      ),
+                                                    }
+                                                  : s
+                                              )
+                                            );
+                                            setToastMessage(`❌ ${stu.name} marcado como AUSENTE.`);
+                                          }}
+                                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                                            stu.attendance === 'absent'
+                                              ? 'bg-rose-600 text-white border-rose-400'
+                                              : 'bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/25'
+                                          }`}
+                                        >
+                                          ❌ Falta
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-xs text-gray-300">
-                            Confirmados: <strong className="text-emerald-400">{sess.confirmed}</strong>
-                          </span>
-                          <button
-                            onClick={() => handleReserve(sess.id)}
-                            className="btn-primary text-xs"
-                          >
-                            Reservar Plaza
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1616,7 +1898,7 @@ export default function HomePage() {
                         <span className="text-xs text-gray-500">{post.time}</span>
                       </div>
                       <p className="text-sm text-gray-300 leading-relaxed">{post.content}</p>
-                      <div className="pt-2 flex items-center gap-2 border-t border-gray-800/70">
+                      <div className="pt-2 flex items-center justify-between gap-2 border-t border-gray-800/70">
                         <button
                           type="button"
                           onClick={async () => {
@@ -1634,6 +1916,35 @@ export default function HomePage() {
                           <span>🔥 👏</span>
                           <span>{post.likes || 0}</span>
                         </button>
+
+                        {currentUser?.role === 'superadmin' && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPostId(post.id);
+                                setNewPostContent(post.content);
+                                setModalType('post');
+                                setIsModalOpen(true);
+                              }}
+                              className="btn-secondary text-[11px] py-1 px-2"
+                            >
+                              ✏️
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!confirm('¿Eliminar esta publicación?')) return;
+                                await dbService.deleteCommunityPost(post.id);
+                                setCommunityPosts((prev) => prev.filter((p) => p.id !== post.id));
+                                setToastMessage('🗑️ Publicación eliminada.');
+                              }}
+                              className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[11px] font-semibold transition"
+                            >
+                              🗑️
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1937,7 +2248,10 @@ export default function HomePage() {
                               type="button"
                               onClick={async () => {
                                 if (!requireAuth()) return;
-                                const res = await dbService.nudgeMember(m.id, 'fire');
+                                const res = await dbService.nudgeMember(m.id, 'fire', {
+                                  id: currentUser?.id,
+                                  name: currentUser?.name,
+                                });
                                 if (res) {
                                   setMembers((prev) =>
                                     prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
@@ -1954,7 +2268,10 @@ export default function HomePage() {
                               type="button"
                               onClick={async () => {
                                 if (!requireAuth()) return;
-                                const res = await dbService.nudgeMember(m.id, 'clap');
+                                const res = await dbService.nudgeMember(m.id, 'clap', {
+                                  id: currentUser?.id,
+                                  name: currentUser?.name,
+                                });
                                 if (res) {
                                   setMembers((prev) =>
                                     prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
@@ -2039,18 +2356,52 @@ export default function HomePage() {
                         </p>
                       </div>
 
-                      <div className="pt-4 border-t border-gray-800 flex items-center justify-between">
+                      <div className="pt-4 border-t border-gray-800 flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-[11px] text-gray-400">Org: {soc.organizer}</span>
-                        <button
-                          onClick={() => {
-                            if (requireAuth()) {
-                              setToastMessage(`🎉 Plaza confirmada para "${soc.title}".`);
-                            }
-                          }}
-                          className="btn-primary text-xs py-1.5 px-3"
-                        >
-                          Asistir al Social
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          {currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'owner' || currentUser.role === 'admin') && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSocialEventId(soc.id);
+                                  setNewEventTitle(soc.title);
+                                  setNewEventDate(soc.date);
+                                  setNewEventLocation(soc.location);
+                                  setNewEventPrice(soc.price);
+                                  setNewEventDescription(soc.description);
+                                  setModalType('social_event');
+                                  setIsModalOpen(true);
+                                }}
+                                className="btn-secondary text-xs py-1 px-2"
+                              >
+                                ✏️
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!confirm(`¿Eliminar el evento "${soc.title}"?`)) return;
+                                  await dbService.deleteSocialEvent(soc.id);
+                                  setSocialEvents((prev) => prev.filter((e) => e.id !== soc.id));
+                                  setToastMessage(`🗑️ Evento "${soc.title}" eliminado.`);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold transition"
+                              >
+                                🗑️
+                              </button>
+                            </>
+                          )}
+                          <button
+                            onClick={() => {
+                              if (requireAuth()) {
+                                setToastMessage(`🎉 Plaza confirmada para "${soc.title}".`);
+                              }
+                            }}
+                            className="btn-primary text-xs py-1.5 px-3"
+                          >
+                            Asistir al Social
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -2066,7 +2417,21 @@ export default function HomePage() {
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
         notifications={notifications}
-        onMarkAllAsRead={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
+        onMarkAllAsRead={async () => {
+          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+          if (currentUser?.id) {
+            await dbService.markNotificationsRead(currentUser.id);
+          }
+        }}
+        onReturnToque={async (n) => {
+          if (!n.fromUserId || !currentUser?.id) return;
+          const emojiType = n.emojiType === 'clap' ? 'clap' : 'fire';
+          await dbService.nudgeMember(n.fromUserId, emojiType, {
+            id: currentUser.id,
+            name: currentUser.name,
+          });
+          setToastMessage(`↩️ ¡Devolviste el toque ${emojiType === 'clap' ? '👏' : '🔥'} a ${n.fromUserName || 'tu compañero'}!`);
+        }}
       />
 
       {/* Auth Modal (Login / Register / Social OAuth) */}
@@ -2243,6 +2608,34 @@ export default function HomePage() {
                 </select>
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Profesor 1</label>
+                <select
+                  value={newProgramTeacher1}
+                  onChange={(e) => setNewProgramTeacher1(e.target.value)}
+                  className="form-input text-xs"
+                >
+                  <option value="">-- Seleccionar Profesor --</option>
+                  {members.filter((m) => m.role === 'teacher').map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Profesor 2 (Opcional)</label>
+                <select
+                  value={newProgramTeacher2}
+                  onChange={(e) => setNewProgramTeacher2(e.target.value)}
+                  className="form-input text-xs"
+                >
+                  <option value="">-- Ninguno --</option>
+                  {members.filter((m) => m.role === 'teacher').map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
             <div className="flex justify-end gap-3 pt-2">
               <button type="button" onClick={() => setIsModalOpen(false)} className="btn-secondary text-xs">Cancelar</button>
               <button type="submit" className="btn-primary text-xs">Guardar Programa en BD</button>
@@ -2288,9 +2681,37 @@ export default function HomePage() {
                 />
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Profesor 1</label>
+                <select
+                  value={newSessionTeacher1}
+                  onChange={(e) => setNewSessionTeacher1(e.target.value)}
+                  className="form-input text-xs"
+                >
+                  <option value="">-- Seleccionar Profesor --</option>
+                  {members.filter((m) => m.role === 'teacher').map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Profesor 2 (Opcional)</label>
+                <select
+                  value={newSessionTeacher2}
+                  onChange={(e) => setNewSessionTeacher2(e.target.value)}
+                  className="form-input text-xs"
+                >
+                  <option value="">-- Ninguno --</option>
+                  {members.filter((m) => m.role === 'teacher').map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
             <div className="flex justify-end gap-3 pt-2">
-              <button type="button" onClick={() => setIsModalOpen(false)} className="btn-secondary text-xs">Cancelar</button>
-              <button type="submit" className="btn-primary text-xs">Programar Clase en BD</button>
+              <button type="button" onClick={() => { setIsModalOpen(false); setEditingSessionId(null); }} className="btn-secondary text-xs">Cancelar</button>
+              <button type="submit" className="btn-primary text-xs">{editingSessionId ? 'Guardar Cambios' : 'Programar Clase en BD'}</button>
             </div>
           </form>
         )}

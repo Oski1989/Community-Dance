@@ -7,8 +7,11 @@ export interface NotificationItem {
   title: string;
   message: string;
   time: string;
-  type: 'reservation' | 'quest' | 'payment' | 'announcement';
+  type: 'reservation' | 'quest' | 'payment' | 'announcement' | 'toque';
   read: boolean;
+  fromUserId?: string;
+  fromUserName?: string;
+  emojiType?: 'fire' | 'clap';
 }
 
 interface NotificationsModalProps {
@@ -16,6 +19,7 @@ interface NotificationsModalProps {
   onClose: () => void;
   notifications: NotificationItem[];
   onMarkAllAsRead: () => void;
+  onReturnToque?: (n: NotificationItem) => void;
 }
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
@@ -23,14 +27,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onClose,
   notifications,
   onMarkAllAsRead,
+  onReturnToque,
 }) => {
   if (!isOpen) return null;
 
-  const getIcon = (type: string) => {
+  const getIcon = (type: string, emojiType?: string) => {
     switch (type) {
       case 'reservation': return '📅';
       case 'quest': return '🏆';
       case 'payment': return '💶';
+      case 'toque': return emojiType === 'clap' ? '👏' : '🔥';
       case 'announcement': default: return '📢';
     }
   };
@@ -75,13 +81,22 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 }`}
               >
                 <div className="flex items-start gap-2.5">
-                  <span className="text-lg shrink-0 mt-0.5">{getIcon(n.type)}</span>
+                  <span className="text-lg shrink-0 mt-0.5">{getIcon(n.type, n.emojiType)}</span>
                   <div className="flex-1">
                     <div className="flex items-center justify-between mb-0.5">
                       <h4 className="font-semibold text-white text-xs">{n.title}</h4>
                       <span className="text-[10px] text-gray-400">{n.time}</span>
                     </div>
                     <p className="text-xs text-gray-300 leading-snug">{n.message}</p>
+                    {n.type === 'toque' && n.fromUserId && onReturnToque && (
+                      <button
+                        type="button"
+                        onClick={() => onReturnToque(n)}
+                        className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 border border-orange-500/30 text-[11px] font-semibold text-orange-200 transition"
+                      >
+                        <span>↩️ Devolver {n.emojiType === 'clap' ? '👏' : '🔥'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

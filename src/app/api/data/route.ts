@@ -9,6 +9,8 @@ function parseProgramDesc(desc: string | null | undefined): {
   level: string;
   xpPoints: number;
   modules: Array<{ id: string; title: string; videoUrl: string }>;
+  teacherIds: string[];
+  teacherNames: string[];
 } {
   if (desc && desc.startsWith('{') && desc.endsWith('}')) {
     try {
@@ -18,6 +20,8 @@ function parseProgramDesc(desc: string | null | undefined): {
         level: parsed.level || 'Iniciación',
         xpPoints: parsed.xpPoints || 100,
         modules: Array.isArray(parsed.modules) ? parsed.modules : [],
+        teacherIds: Array.isArray(parsed.teacherIds) ? parsed.teacherIds : [],
+        teacherNames: Array.isArray(parsed.teacherNames) ? parsed.teacherNames : [],
       };
     } catch {
       // plain text
@@ -28,18 +32,51 @@ function parseProgramDesc(desc: string | null | undefined): {
     level: 'Iniciación',
     xpPoints: 100,
     modules: [{ id: 'm1', title: 'Módulo 1: Fundamentos', videoUrl: 'https://youtube.com' }],
+    teacherIds: [],
+    teacherNames: [],
+  };
+}
+
+function parseGroupMeta(rawName: string | null | undefined): {
+  name: string;
+  time: string;
+  teacherIds: string[];
+  teacherNames: string[];
+  attendance: Record<string, 'present' | 'absent'>;
+} {
+  if (rawName && rawName.startsWith('{') && rawName.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(rawName);
+      return {
+        name: parsed.name || 'Clase SBK',
+        time: parsed.time || 'Horario programado',
+        teacherIds: Array.isArray(parsed.teacherIds) ? parsed.teacherIds : [],
+        teacherNames: Array.isArray(parsed.teacherNames) ? parsed.teacherNames : [],
+        attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
+      };
+    } catch {
+      // plain string
+    }
+  }
+  return {
+    name: rawName || 'Clase SBK',
+    time: 'Horario programado',
+    teacherIds: [],
+    teacherNames: [],
+    attendance: {},
   };
 }
 
 /**
  * GET /api/data
- * Fetches programs, sessions, quests, and community posts from Supabase using admin client.
+ * Fetches programs, sessions, quests, community posts, social events, and notifications from Supabase.
  */
 export async function GET(request: Request) {
   try {
     const supabase = createAdminSupabaseClient();
     const url = new URL(request.url);
     const type = url.searchParams.get('type') || 'all';
+    const userId = url.searchParams.get('userId') || '';
 
     const result: Record<string, any> = { success: true };
 
@@ -62,40 +99,60 @@ export async function GET(request: Request) {
           modules: meta.modules.length > 0
             ? meta.modules
             : [{ id: `mod_${p.id}`, title: 'Módulo 1: Fundamentos', videoUrl: 'https://youtube.com' }],
+          teacherIds: meta.teacherIds,
+          teacherNames: meta.teacherNames,
         };
       });
     }
 
     if (type === 'all' || type === 'sessions') {
       const [sessRes, resRes] = await Promise.all([
-        supabase.from('sessions').select('*, groups(name)').order('start_time', { ascending: true }),
-        supabase.from('reservations').select('session_id, status, dance_role_used'),
+        supabase.from('sessions').select('*, groups(id, name)').order('start_time', { ascending: true }),
+        supabase.from('reservations').select('id, session_id, user_id, status, dance_role_used, profiles(id, full_name, email, avatar_url)'),
       ]);
       if (sessRes.error) throw new Error(`sessions: ${sessRes.error.message}`);
 
       const resList = resRes.data || [];
       result.sessions = (sessRes.data || []).map((s: any) => {
-        const sRes = resList.filter((r: any) => r.session_id === s.id);
+        const gMeta = parseGroupMeta(s.groups?.name);
+        const sRes = resList.filter((r: any) => r.session_id === s.id && r.status !== 'cancelled');
         const confirmed = sRes.filter((r: any) => r.status === 'confirmed').length;
         const waitlist = sRes.filter((r: any) => r.status === 'waitlist').length;
         const leaders = sRes.filter((r: any) => r.status === 'confirmed' && r.dance_role_used === 'leader').length;
         const followers = sRes.filter((r: any) => r.status === 'confirmed' && r.dance_role_used === 'follower').length;
 
+        const enrolledStudents = sRes.map((r: any) => ({
+          reservationId: r.id,
+          userId: r.user_id,
+          name: r.profiles?.full_name || 'Alumno',
+          email: r.profiles?.email || '',
+          avatarUrl: r.profiles?.avatar_url || '',
+          danceRole: r.dance_role_used || 'unspecified',
+          status: r.status,
+          attendance: gMeta.attendance[r.user_id] || 'pending',
+        }));
+
         return {
           id: s.id,
-          name: s.groups?.name || 'Clase SBK',
-          time: s.start_time
-            ? new Date(s.start_time).toLocaleString('es-ES', {
-                weekday: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            : 'Horario programado',
+          groupId: s.group_id,
+          name: gMeta.name,
+          time: gMeta.time !== 'Horario programado'
+            ? gMeta.time
+            : s.start_time
+              ? new Date(s.start_time).toLocaleString('es-ES', {
+                  weekday: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : 'Horario programado',
           confirmed,
           capacity: s.capacity_total || 20,
           leaders,
           followers,
           waitlist,
+          teacherIds: gMeta.teacherIds,
+          teacherNames: gMeta.teacherNames,
+          enrolledStudents,
         };
       });
     }
@@ -161,6 +218,36 @@ export async function GET(request: Request) {
       });
     }
 
+    if ((type === 'notifications' || type === 'all') && userId) {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (!error && data) {
+        result.notifications = data.map((n: any) => {
+          let parsedMsg: any = null;
+          if (n.message && n.message.startsWith('{') && n.message.endsWith('}')) {
+            try { parsedMsg = JSON.parse(n.message); } catch {}
+          }
+          return {
+            id: n.id,
+            title: n.title,
+            message: parsedMsg?.text || n.message,
+            time: new Date(n.created_at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
+            type: n.type || 'announcement',
+            read: Boolean(n.is_read),
+            fromUserId: parsedMsg?.fromUserId,
+            fromUserName: parsedMsg?.fromUserName,
+            emojiType: parsedMsg?.emojiType,
+          };
+        });
+      } else {
+        result.notifications = [];
+      }
+    }
+
     return NextResponse.json(result);
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
@@ -169,7 +256,7 @@ export async function GET(request: Request) {
 
 /**
  * POST /api/data
- * Creates a program, session, reservation, quest, or community_post in Supabase.
+ * Creates a program, session, reservation, quest, community_post, social_event, or nudge_member in Supabase.
  */
 export async function POST(request: Request) {
   try {
@@ -184,11 +271,15 @@ export async function POST(request: Request) {
       const modules = [
         { id: `mod_${Date.now()}`, title: 'Módulo 1: Fundamentos Básicos', videoUrl: 'https://youtube.com' },
       ];
+      const teacherIds = Array.isArray(payload.teacherIds) ? payload.teacherIds.slice(0, 2) : [];
+      const teacherNames = Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : [];
       const metaDesc = JSON.stringify({
         text: payload.description || `Programa de ${payload.discipline} nivel ${payload.level}`,
         level: payload.level || 'Iniciación',
         xpPoints: 100,
         modules,
+        teacherIds,
+        teacherNames,
       });
 
       const { data, error } = await supabase
@@ -215,17 +306,29 @@ export async function POST(request: Request) {
           modulesCount: 1,
           xpPoints: 100,
           modules,
+          teacherIds,
+          teacherNames,
         },
       });
     }
 
     if (entity === 'session') {
-      // 1. Create a group first (required FK group_id in sessions)
+      const teacherIds = Array.isArray(payload.teacherIds) ? payload.teacherIds.slice(0, 2) : [];
+      const teacherNames = Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : [];
+      const groupMeta = JSON.stringify({
+        name: payload.name,
+        time: payload.time || 'Horario programado',
+        teacherIds,
+        teacherNames,
+        attendance: {},
+      });
+
       const { data: group, error: grpErr } = await supabase
         .from('groups')
         .insert({
           organization_id: orgId,
-          name: payload.name,
+          name: groupMeta,
+          teacher_id: teacherIds[0] || null,
           capacity_total: payload.capacity || 20,
         })
         .select()
@@ -243,6 +346,7 @@ export async function POST(request: Request) {
         .insert({
           organization_id: orgId,
           group_id: group.id,
+          teacher_id: teacherIds[0] || null,
           start_time: startTime.toISOString(),
           end_time: endTime.toISOString(),
           capacity_total: payload.capacity || 20,
@@ -259,6 +363,7 @@ export async function POST(request: Request) {
         success: true,
         item: {
           id: sess.id,
+          groupId: group.id,
           name: payload.name,
           time: payload.time || 'Horario programado',
           confirmed: 0,
@@ -266,12 +371,48 @@ export async function POST(request: Request) {
           leaders: 0,
           followers: 0,
           waitlist: 0,
+          teacherIds,
+          teacherNames,
+          enrolledStudents: [],
         },
       });
     }
 
     if (entity === 'reservation') {
-      const userId = payload.userId || FALLBACK_USER_ID;
+      const userId = payload.userId;
+      if (!userId) {
+        return NextResponse.json({ success: false, error: 'Debes iniciar sesión para inscribirte.' }, { status: 401 });
+      }
+
+      // Enforce student-only enrollment
+      const [profRes, orgRes] = await Promise.all([
+        supabase.from('profiles').select('system_role').eq('id', userId).maybeSingle(),
+        supabase.from('organization_members').select('role').eq('user_id', userId).maybeSingle(),
+      ]);
+      const userRole = profRes.data?.system_role === 'superadmin' ? 'superadmin' : (orgRes.data?.role || 'student');
+      if (userRole !== 'student') {
+        return NextResponse.json(
+          { success: false, error: 'Solo los alumnos pueden inscribirse en las clases.' },
+          { status: 403 }
+        );
+      }
+
+      // Prevent duplicate reservation
+      const { data: already } = await supabase
+        .from('reservations')
+        .select('id')
+        .eq('session_id', payload.sessionId)
+        .eq('user_id', userId)
+        .neq('status', 'cancelled')
+        .maybeSingle();
+
+      if (already) {
+        return NextResponse.json(
+          { success: false, error: 'Ya estás inscrito en esta clase.' },
+          { status: 400 }
+        );
+      }
+
       const { data: sess } = await supabase.from('sessions').select('capacity_total').eq('id', payload.sessionId).maybeSingle();
       const { data: existingRes } = await supabase
         .from('reservations')
@@ -295,7 +436,7 @@ export async function POST(request: Request) {
       return NextResponse.json({
         success: true,
         isWaitlist,
-        message: isWaitlist ? 'Añadido a lista de espera.' : 'Reserva confirmada en la base de datos.',
+        message: isWaitlist ? 'Añadido a lista de espera.' : 'Inscripción confirmada en la base de datos.',
       });
     }
 
@@ -391,7 +532,7 @@ export async function POST(request: Request) {
     }
 
     if (entity === 'nudge_member') {
-      const { targetUserId, emojiType } = payload; // emojiType: 'fire' | 'clap'
+      const { targetUserId, emojiType, fromUserId, fromUserName } = payload;
       const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', targetUserId).maybeSingle();
       let meta: any = {};
       if (prof?.nickname && prof.nickname.startsWith('{') && prof.nickname.endsWith('}')) {
@@ -408,6 +549,26 @@ export async function POST(request: Request) {
         .eq('id', targetUserId);
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+
+      // Insert real notification for targetUserId so they see who sent it and can return it
+      const senderName = fromUserName || 'Un compañero';
+      const emoji = emojiType === 'fire' ? '🔥' : '👏';
+      const notifTitle = emojiType === 'fire' ? `🔥 ${senderName} te envió fuego` : `👏 ${senderName} te aplaudió`;
+      const notifMsg = JSON.stringify({
+        text: `${emoji} ${senderName} te ha enviado un toque en Comuny Dance.`,
+        fromUserId: fromUserId || '',
+        fromUserName: senderName,
+        emojiType,
+      });
+
+      await supabase.from('notifications').insert({
+        user_id: targetUserId,
+        title: notifTitle,
+        message: notifMsg,
+        type: 'toque',
+        is_read: false,
+      });
+
       return NextResponse.json({ success: true, fires, claps });
     }
 
@@ -419,7 +580,7 @@ export async function POST(request: Request) {
 
 /**
  * PATCH /api/data
- * Updates a program or approves a quest in Supabase.
+ * Updates a program, session, social_event, community_post, attendance, quest approval, post reaction, or notifications read state.
  */
 export async function PATCH(request: Request) {
   try {
@@ -433,6 +594,8 @@ export async function PATCH(request: Request) {
         level: payload.level || 'Iniciación',
         xpPoints: payload.xpPoints || 100,
         modules: payload.modules || [],
+        teacherIds: Array.isArray(payload.teacherIds) ? payload.teacherIds.slice(0, 2) : [],
+        teacherNames: Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : [],
       });
 
       const { error } = await supabase
@@ -443,6 +606,94 @@ export async function PATCH(request: Request) {
           description: metaDesc,
           updated_at: new Date().toISOString(),
         })
+        .eq('id', id);
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'session') {
+      const { data: sess } = await supabase.from('sessions').select('group_id').eq('id', id).maybeSingle();
+      if (!sess) return NextResponse.json({ success: false, error: 'Clase no encontrada' }, { status: 404 });
+
+      const { data: grp } = await supabase.from('groups').select('name').eq('id', sess.group_id).maybeSingle();
+      const existingMeta = parseGroupMeta(grp?.name);
+      const teacherIds = Array.isArray(payload.teacherIds) ? payload.teacherIds.slice(0, 2) : existingMeta.teacherIds;
+      const teacherNames = Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : existingMeta.teacherNames;
+
+      const updatedGroupMeta = JSON.stringify({
+        name: payload.name ?? existingMeta.name,
+        time: payload.time ?? existingMeta.time,
+        teacherIds,
+        teacherNames,
+        attendance: existingMeta.attendance,
+      });
+
+      await supabase
+        .from('groups')
+        .update({
+          name: updatedGroupMeta,
+          teacher_id: teacherIds[0] || null,
+          capacity_total: payload.capacity || 20,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', sess.group_id);
+
+      const { error } = await supabase
+        .from('sessions')
+        .update({
+          teacher_id: teacherIds[0] || null,
+          capacity_total: payload.capacity || 20,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', id);
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'attendance') {
+      const { studentUserId, status } = payload; // 'present' | 'absent'
+      const { data: sess } = await supabase.from('sessions').select('group_id').eq('id', id).maybeSingle();
+      if (!sess) return NextResponse.json({ success: false, error: 'Clase no encontrada' }, { status: 404 });
+
+      const { data: grp } = await supabase.from('groups').select('name').eq('id', sess.group_id).maybeSingle();
+      const existingMeta = parseGroupMeta(grp?.name);
+      existingMeta.attendance[studentUserId] = status;
+
+      const { error } = await supabase
+        .from('groups')
+        .update({ name: JSON.stringify(existingMeta), updated_at: new Date().toISOString() })
+        .eq('id', sess.group_id);
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true, attendance: existingMeta.attendance });
+    }
+
+    if (entity === 'social_event') {
+      const eventPayload = {
+        title: payload.title,
+        date: payload.date,
+        location: payload.location,
+        description: payload.description || '',
+        price: payload.price || 'Entrada Libre',
+        organizer: payload.organizer || 'Comuny Dance',
+        badge: payload.badge || 'Social SBK',
+        capacity: payload.capacity || 100,
+      };
+      const { error } = await supabase
+        .from('community_posts')
+        .update({ content: JSON.stringify(eventPayload), updated_at: new Date().toISOString() })
+        .eq('id', id);
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'community_post') {
+      const { error } = await supabase
+        .from('community_posts')
+        .update({ content: payload.content, updated_at: new Date().toISOString() })
         .eq('id', id);
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
@@ -469,6 +720,59 @@ export async function PATCH(request: Request) {
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
       return NextResponse.json({ success: true, likes: nextLikes });
+    }
+
+    if (entity === 'mark_notifications_read') {
+      const { error } = await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('user_id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+
+    return NextResponse.json({ success: false, error: 'Entidad desconocida' }, { status: 400 });
+  } catch (err: any) {
+    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  }
+}
+
+/**
+ * DELETE /api/data
+ * Deletes a program, session, social_event, or community_post from Supabase.
+ */
+export async function DELETE(request: Request) {
+  try {
+    const supabase = createAdminSupabaseClient();
+    const url = new URL(request.url);
+    const entity = url.searchParams.get('entity');
+    const id = url.searchParams.get('id');
+
+    if (!entity || !id) {
+      return NextResponse.json({ success: false, error: 'entity e id son obligatorios' }, { status: 400 });
+    }
+
+    if (entity === 'program') {
+      const { error } = await supabase.from('programs').delete().eq('id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'session') {
+      const { data: sess } = await supabase.from('sessions').select('group_id').eq('id', id).maybeSingle();
+      await supabase.from('reservations').delete().eq('session_id', id);
+      const { error } = await supabase.from('sessions').delete().eq('id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      if (sess?.group_id) {
+        await supabase.from('groups').delete().eq('id', sess.group_id);
+      }
+      return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'social_event' || entity === 'community_post') {
+      const { error } = await supabase.from('community_posts').delete().eq('id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
     }
 
     return NextResponse.json({ success: false, error: 'Entidad desconocida' }, { status: 400 });
