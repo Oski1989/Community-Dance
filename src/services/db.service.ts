@@ -19,6 +19,8 @@ export interface UserProfile {
   avatar?: string;
   avatarUrl?: string;
   password?: string;
+  fires?: number;
+  claps?: number;
 }
 
 export interface ProgramItem {
@@ -1240,28 +1242,22 @@ class DatabaseService {
   }
 
   /**
-   * Social Events SBK
+   * Social Events SBK (persisted in Supabase via /api/data)
    */
   async getSocialEvents(): Promise<SocialEventItem[]> {
-    try {
-      const res: any = await safeDbCall(() => supabase.from('social_events').select('*'));
-      if (res && !res.error && res.data && res.data.length > 0) {
-        const mapped: SocialEventItem[] = res.data.map((e: any) => ({
-          id: e.id,
-          title: e.title,
-          date: new Date(e.event_date).toLocaleString(),
-          location: e.location,
-          description: e.description || '',
-          price: e.price ? `${e.price} €` : 'Entrada Libre',
-          organizer: 'Comuny Dance',
-          badge: 'Social SBK',
-          capacity: e.capacity || 100,
-        }));
-        saveStorage(STORAGE_KEYS.SOCIAL_EVENTS, mapped);
-        return mapped;
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/data?type=social_events', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.socialEvents)) {
+            saveStorage(STORAGE_KEYS.SOCIAL_EVENTS, json.socialEvents);
+            return json.socialEvents;
+          }
+        }
+      } catch {
+        // Fallback below
       }
-    } catch (err) {
-      // Offline / network notice
     }
 
     return loadStorage<SocialEventItem[]>(STORAGE_KEYS.SOCIAL_EVENTS, []);
@@ -1276,33 +1272,25 @@ class DatabaseService {
     organizer: string;
     badge: string;
     capacity?: number;
+    userId?: string;
   }): Promise<SocialEventItem> {
-    const org = await this.getPrimaryOrganization();
-    let newId = `soc_${Date.now()}`;
-
-    try {
-      const res: any = await safeDbCall(() =>
-        supabase
-          .from('social_events')
-          .insert({
-            organization_id: org.id,
-            title: params.title,
-            description: params.description,
-            location: params.location,
-            event_date: new Date().toISOString(),
-            capacity: params.capacity || 100,
-          })
-          .select()
-          .single()
-      );
-
-      if (res && !res.error && res.data) newId = res.data.id;
-    } catch (err) {
-      // Offline / network notice
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: 'social_event', payload: params }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.item) {
+        const current = loadStorage<SocialEventItem[]>(STORAGE_KEYS.SOCIAL_EVENTS, []);
+        saveStorage(STORAGE_KEYS.SOCIAL_EVENTS, [json.item, ...current]);
+        return json.item;
+      }
+      throw new Error(json.error || 'Error al guardar el evento social en Supabase.');
     }
 
     const newEvent: SocialEventItem = {
-      id: newId,
+      id: `soc_${Date.now()}`,
       ...params,
     };
 
@@ -1310,6 +1298,34 @@ class DatabaseService {
     const updated = [newEvent, ...current];
     saveStorage(STORAGE_KEYS.SOCIAL_EVENTS, updated);
     return newEvent;
+  }
+
+  async reactToPost(postId: string): Promise<number | null> {
+    if (typeof window === 'undefined') return null;
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'react_post', id: postId }),
+    });
+    const json = await res.json();
+    if (res.ok && json.success) {
+      return json.likes;
+    }
+    return null;
+  }
+
+  async nudgeMember(targetUserId: string, emojiType: 'fire' | 'clap'): Promise<{ fires: number; claps: number } | null> {
+    if (typeof window === 'undefined') return null;
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'nudge_member', payload: { targetUserId, emojiType } }),
+    });
+    const json = await res.json();
+    if (res.ok && json.success) {
+      return { fires: json.fires, claps: json.claps };
+    }
+    return null;
   }
 }
 

@@ -517,6 +517,7 @@ export default function HomePage() {
       window.localStorage.removeItem('comuny_db_members');
     }
     setCurrentUser(null);
+    setActiveTab('programs');
     setProfileForm({
       name: '',
       bio: '',
@@ -780,6 +781,7 @@ export default function HomePage() {
         description: newEventDescription,
         organizer: activeOrgName,
         badge: 'Social SBK',
+        userId: currentUser?.id,
       });
 
       setSocialEvents((prev) => [created, ...prev]);
@@ -1614,6 +1616,25 @@ export default function HomePage() {
                         <span className="text-xs text-gray-500">{post.time}</span>
                       </div>
                       <p className="text-sm text-gray-300 leading-relaxed">{post.content}</p>
+                      <div className="pt-2 flex items-center gap-2 border-t border-gray-800/70">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!requireAuth()) return;
+                            const updatedLikes = await dbService.reactToPost(post.id);
+                            if (updatedLikes !== null) {
+                              setCommunityPosts((prev) =>
+                                prev.map((p) => (p.id === post.id ? { ...p, likes: updatedLikes } : p))
+                              );
+                              setToastMessage('🔥 ¡Reacción enviada!');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-purple-500/10 hover:bg-purple-500/25 border border-purple-500/30 text-xs font-semibold text-purple-200 transition"
+                        >
+                          <span>🔥 👏</span>
+                          <span>{post.likes || 0}</span>
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1845,7 +1866,13 @@ export default function HomePage() {
                       <div key={m.id} className="glass-panel p-5 flex flex-col justify-between hover:border-purple-500/40 transition">
                         <div>
                           <div className="flex items-center justify-between mb-3">
-                            <span className="text-3xl">{m.avatar || '👤'}</span>
+                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-purple-600/40 to-indigo-600/40 border border-purple-500/30 flex items-center justify-center overflow-hidden shrink-0">
+                              {m.avatarUrl ? (
+                                <img src={m.avatarUrl} alt={m.name} className="w-full h-full object-cover" />
+                              ) : (
+                                <span className="text-2xl">{m.avatar || '👤'}</span>
+                              )}
+                            </div>
                             <span
                               className={`badge ${
                                 m.role === 'superadmin'
@@ -1904,8 +1931,43 @@ export default function HomePage() {
                           </div>
                         </div>
 
-                        <div className="pt-4 mt-4 border-t border-gray-800 flex items-center justify-between">
-                          <span className="text-[11px] text-gray-400 truncate max-w-[140px]">{m.email}</span>
+                        <div className="pt-4 mt-4 border-t border-gray-800 flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!requireAuth()) return;
+                                const res = await dbService.nudgeMember(m.id, 'fire');
+                                if (res) {
+                                  setMembers((prev) =>
+                                    prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
+                                  );
+                                  setToastMessage(`🔥 ¡Enviaste fuego a ${m.name}!`);
+                                }
+                              }}
+                              title="Enviar fuego"
+                              className="px-2 py-1 rounded-lg bg-orange-500/15 hover:bg-orange-500/30 border border-orange-500/30 text-orange-300 text-[11px] font-semibold transition"
+                            >
+                              🔥 {m.fires || 0}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!requireAuth()) return;
+                                const res = await dbService.nudgeMember(m.id, 'clap');
+                                if (res) {
+                                  setMembers((prev) =>
+                                    prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
+                                  );
+                                  setToastMessage(`👏 ¡Aplaudiste a ${m.name}!`);
+                                }
+                              }}
+                              title="Enviar aplauso"
+                              className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition"
+                            >
+                              👏 {m.claps || 0}
+                            </button>
+                          </div>
                           <button
                             onClick={() => setSelectedMemberProfile(m)}
                             className="btn-secondary text-xs py-1 px-2.5"
@@ -1928,7 +1990,7 @@ export default function HomePage() {
                   <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Eventos Sociales & Fiestas SBK</h1>
                   <p className="text-gray-400 text-sm mt-1">Noches de baile social, talleres especiales y sesiones de práctica.</p>
                 </div>
-                {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'owner' || currentUser.role === 'superadmin') && (
+                {currentUser && (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'superadmin') && (
                   <button
                     onClick={() => {
                       setModalType('social_event');
@@ -1948,7 +2010,7 @@ export default function HomePage() {
                   <p className="text-xs text-gray-400 max-w-md mx-auto">
                     Programa noches de baile social SBK para que los alumnos y la comunidad se reúnan a bailar.
                   </p>
-                  {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'owner' || currentUser.role === 'superadmin') && (
+                  {currentUser && (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'superadmin') && (
                     <button
                       onClick={() => {
                         setModalType('social_event');

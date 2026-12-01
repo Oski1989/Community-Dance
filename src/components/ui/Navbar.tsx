@@ -43,7 +43,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const publicNavItems = [
     { id: 'about', label: 'De Qué Va', icon: 'ℹ️' },
-    { id: 'programs', label: 'Clases & Disciplinas', icon: '💃' },
+    { id: 'programs', label: 'Cursos & Temarios', icon: '📚' },
+    { id: 'reservations', label: 'Clases & Horarios', icon: '📅' },
     { id: 'community', label: 'Muro Social', icon: '💬' },
     { id: 'members_public', label: 'Integrantes', icon: '👥' },
     { id: 'socials', label: 'Eventos Sociales', icon: '🎉' },

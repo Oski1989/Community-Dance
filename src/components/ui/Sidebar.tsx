@@ -109,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="p-3 rounded-2xl bg-gradient-to-br from-slate-900 to-purple-950/40 border border-purple-500/20 text-xs space-y-1">
-        <p className="font-semibold text-purple-300">📱 Plaza Dance WebApp</p>
+        <p className="font-semibold text-purple-300">📱 Comuny Dance WebApp</p>
         <p className="text-gray-400 text-[11px]">Accede directo desde tu móvil instalando la app.</p>
       </div>
     </div>

@@ -120,6 +120,7 @@ export async function GET(request: Request) {
       const { data, error } = await supabase
         .from('community_posts')
         .select('*, profiles(full_name, system_role)')
+        .or('media_url.is.null,media_url.neq.social_event')
         .order('created_at', { ascending: false });
       if (error) throw new Error(`community_posts: ${error.message}`);
       result.communityPosts = (data || []).map((p: any) => ({
@@ -130,6 +131,34 @@ export async function GET(request: Request) {
         content: p.content,
         likes: p.likes_count || 0,
       }));
+    }
+
+    if (type === 'all' || type === 'social_events') {
+      const { data, error } = await supabase
+        .from('community_posts')
+        .select('*')
+        .eq('media_url', 'social_event')
+        .order('created_at', { ascending: false });
+      if (error) throw new Error(`social_events: ${error.message}`);
+      result.socialEvents = (data || []).map((e: any) => {
+        let parsed: any = {};
+        try {
+          parsed = JSON.parse(e.content);
+        } catch {
+          parsed = { title: e.content };
+        }
+        return {
+          id: e.id,
+          title: parsed.title || 'Evento Social SBK',
+          date: parsed.date || 'Próximamente',
+          location: parsed.location || 'Por confirmar',
+          description: parsed.description || '',
+          price: parsed.price || 'Entrada Libre',
+          organizer: parsed.organizer || 'Comuny Dance',
+          badge: parsed.badge || 'Social SBK',
+          capacity: parsed.capacity || 100,
+        };
+      });
     }
 
     return NextResponse.json(result);
@@ -327,6 +356,61 @@ export async function POST(request: Request) {
       });
     }
 
+    if (entity === 'social_event') {
+      const userId = payload.userId && payload.userId.includes('-') ? payload.userId : FALLBACK_USER_ID;
+      const eventPayload = {
+        title: payload.title,
+        date: payload.date,
+        location: payload.location,
+        description: payload.description || '',
+        price: payload.price || 'Entrada Libre',
+        organizer: payload.organizer || 'Comuny Dance',
+        badge: payload.badge || 'Social SBK',
+        capacity: payload.capacity || 100,
+      };
+      const { data, error } = await supabase
+        .from('community_posts')
+        .insert({
+          organization_id: orgId,
+          user_id: userId,
+          content: JSON.stringify(eventPayload),
+          media_url: 'social_event',
+        })
+        .select()
+        .single();
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+
+      return NextResponse.json({
+        success: true,
+        item: {
+          id: data.id,
+          ...eventPayload,
+        },
+      });
+    }
+
+    if (entity === 'nudge_member') {
+      const { targetUserId, emojiType } = payload; // emojiType: 'fire' | 'clap'
+      const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', targetUserId).maybeSingle();
+      let meta: any = {};
+      if (prof?.nickname && prof.nickname.startsWith('{') && prof.nickname.endsWith('}')) {
+        try { meta = JSON.parse(prof.nickname); } catch {}
+      }
+      const fires = (meta.fires || 0) + (emojiType === 'fire' ? 1 : 0);
+      const claps = (meta.claps || 0) + (emojiType === 'clap' ? 1 : 0);
+      meta.fires = fires;
+      meta.claps = claps;
+
+      const { error } = await supabase
+        .from('profiles')
+        .update({ nickname: JSON.stringify(meta), updated_at: new Date().toISOString() })
+        .eq('id', targetUserId);
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true, fires, claps });
+    }
+
     return NextResponse.json({ success: false, error: 'Entidad desconocida' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
@@ -373,6 +457,18 @@ export async function PATCH(request: Request) {
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
       return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'react_post') {
+      const { data: post } = await supabase.from('community_posts').select('likes_count').eq('id', id).maybeSingle();
+      const nextLikes = (post?.likes_count || 0) + 1;
+      const { error } = await supabase
+        .from('community_posts')
+        .update({ likes_count: nextLikes, updated_at: new Date().toISOString() })
+        .eq('id', id);
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true, likes: nextLikes });
     }
 
     return NextResponse.json({ success: false, error: 'Entidad desconocida' }, { status: 400 });

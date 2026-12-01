@@ -16,6 +16,8 @@ interface ProfileMeta {
   facebook?: string;
   youtube?: string;
   password?: string;
+  fires?: number;
+  claps?: number;
 }
 
 function parseMeta(nickname: string | null | undefined): ProfileMeta {
@@ -86,6 +88,8 @@ export async function GET() {
         avatar: role === 'superadmin' ? '👑' : role === 'teacher' ? '🕺' : role === 'reception' ? '👩‍💼' : '💃',
         avatarUrl: p.avatar_url || '',
         password: meta.password || undefined,
+        fires: meta.fires || 0,
+        claps: meta.claps || 0,
       };
     });
 
