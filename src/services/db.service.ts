@@ -21,6 +21,53 @@ export interface UserProfile {
   password?: string;
   fires?: number;
   claps?: number;
+  socialVisibility?: 'public' | 'match_only';
+  matchedUserIds?: string[];
+  ritmoPoints?: number;
+  plan?: 'free' | 'pro';
+}
+
+export interface SiteConfig {
+  siteName: string;
+  siteTagline: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  instagramUrl: string;
+  facebookUrl: string;
+  tiktokUrl: string;
+  youtubeUrl: string;
+}
+
+export interface SchoolLinkRequest {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  direction: 'school_to_teacher' | 'teacher_to_school';
+  status: 'pending';
+  createdAt?: string;
+}
+
+export interface SchoolItem {
+  id: string;
+  name: string;
+  slug: string;
+  isPrimary?: boolean;
+  ownerId: string;
+  ownerName: string;
+  location: string;
+  plan: 'free' | 'pro';
+  linkedTeacherIds: string[];
+  pendingRequests: SchoolLinkRequest[];
+}
+
+export interface RewardItem {
+  id: string;
+  title: string;
+  description: string;
+  costPoints: number;
+  schoolId?: string;
+  schoolName?: string;
+  redeemedBy?: Array<{ userId: string; userName: string; redeemedAt: string }>;
 }
 
 export interface ProgramItem {
@@ -31,9 +78,11 @@ export interface ProgramItem {
   description?: string;
   modulesCount: number;
   xpPoints: number;
-  modules: Array<{ id: string; title: string; videoUrl: string }>;
+  modules: Array<{ id: string; title: string; videoUrl: string; duration?: string; notes?: string }>;
   teacherIds?: string[];
   teacherNames?: string[];
+  schoolId?: string;
+  schoolName?: string;
 }
 
 export interface EnrolledStudent {
@@ -59,6 +108,9 @@ export interface SessionItem {
   waitlist: number;
   teacherIds?: string[];
   teacherNames?: string[];
+  schoolId?: string;
+  schoolName?: string;
+  createdById?: string;
   enrolledStudents?: EnrolledStudent[];
 }
 
@@ -69,15 +121,32 @@ export interface QuestItem {
   points: number;
   status: 'in_progress' | 'submitted' | 'approved';
   teacher: string;
+  teacherId?: string;
+  linkedType?: 'none' | 'program' | 'session' | 'social_event';
+  linkedId?: string;
+  linkedName?: string;
+  rewardType?: 'points' | 'benefit' | 'both';
+  benefitText?: string;
+  submittedByUserIds?: string[];
+  approvedUserIds?: string[];
 }
 
 export interface CommunityPostItem {
   id: string;
   user: string;
+  avatarUrl?: string;
   role: string;
   time: string;
   content: string;
   likes: number;
+}
+
+export interface SocialAttendee {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
+  danceRole?: string;
+  attendance?: 'present' | 'absent' | 'pending';
 }
 
 export interface SocialEventItem {
@@ -90,6 +159,12 @@ export interface SocialEventItem {
   organizer: string;
   badge: string;
   capacity?: number;
+  flyerUrl?: string;
+  schoolId?: string;
+  schoolName?: string;
+  ownerId?: string;
+  createdAt?: string;
+  attendees?: SocialAttendee[];
 }
 
 const STORAGE_KEYS = {
@@ -607,6 +682,10 @@ class DatabaseService {
       youtube?: string;
       isPublic?: boolean;
       avatarUrl?: string;
+      socialVisibility?: 'public' | 'match_only';
+      matchedUserIds?: string[];
+      ritmoPoints?: number;
+      plan?: 'free' | 'pro';
     }>
   ): Promise<UserProfile> {
     // 1. Browser: call server API route for reliable Supabase persistence (no silent local fallback)
@@ -816,8 +895,11 @@ class DatabaseService {
     discipline: string;
     level: string;
     description?: string;
+    xpPoints?: number;
     teacherIds?: string[];
     teacherNames?: string[];
+    schoolId?: string;
+    schoolName?: string;
   }): Promise<ProgramItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
@@ -968,6 +1050,10 @@ class DatabaseService {
     capacity: number;
     teacherIds?: string[];
     teacherNames?: string[];
+    schoolId?: string;
+    schoolName?: string;
+    creatorId?: string;
+    creatorRole?: string;
   }): Promise<SessionItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
@@ -1151,7 +1237,18 @@ class DatabaseService {
     return loadStorage<QuestItem[]>(STORAGE_KEYS.QUESTS, []);
   }
 
-  async createQuest(params: { title: string; points: number; teacherName: string; teacherId?: string; program?: string }): Promise<QuestItem> {
+  async createQuest(params: {
+    title: string;
+    points: number;
+    teacherName: string;
+    teacherId?: string;
+    program?: string;
+    linkedType?: 'none' | 'program' | 'session' | 'social_event';
+    linkedId?: string;
+    linkedName?: string;
+    rewardType?: 'points' | 'benefit' | 'both';
+    benefitText?: string;
+  }): Promise<QuestItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
         method: 'POST',
@@ -1205,17 +1302,37 @@ class DatabaseService {
     return newQuest;
   }
 
-  async approveQuest(questId: string): Promise<void> {
+  async approveQuest(questId: string, studentUserId?: string): Promise<void> {
     if (typeof window !== 'undefined') {
       await fetch('/api/data', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity: 'approve_quest', id: questId }),
+        body: JSON.stringify({ entity: 'approve_quest', id: questId, payload: { studentUserId } }),
       });
     }
     const current = loadStorage<QuestItem[]>(STORAGE_KEYS.QUESTS, []);
     const updated = current.map((q) => (q.id === questId ? { ...q, status: 'approved' as const } : q));
     saveStorage(STORAGE_KEYS.QUESTS, updated);
+  }
+
+  async submitQuest(questId: string, studentUserId: string): Promise<string[]> {
+    if (typeof window === 'undefined') return [];
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'submit_quest', payload: { questId, studentUserId } }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error enviando reto.');
+    return json.submittedByUserIds || [];
+  }
+
+  async deleteQuest(questId: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      const res = await fetch(`/api/data?entity=quest&id=${encodeURIComponent(questId)}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Error eliminando reto.');
+    }
   }
 
   /**
@@ -1347,6 +1464,10 @@ class DatabaseService {
     badge: string;
     capacity?: number;
     userId?: string;
+    creatorRole?: string;
+    flyerUrl?: string;
+    schoolId?: string;
+    schoolName?: string;
   }): Promise<SocialEventItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
@@ -1392,7 +1513,7 @@ class DatabaseService {
     targetUserId: string,
     emojiType: 'fire' | 'clap',
     fromUser?: { id?: string; name?: string }
-  ): Promise<{ fires: number; claps: number } | null> {
+  ): Promise<{ fires: number; claps: number; isNewMatch?: boolean } | null> {
     if (typeof window === 'undefined') return null;
     const res = await fetch('/api/data', {
       method: 'POST',
@@ -1409,9 +1530,153 @@ class DatabaseService {
     });
     const json = await res.json();
     if (res.ok && json.success) {
-      return { fires: json.fires, claps: json.claps };
+      return { fires: json.fires, claps: json.claps, isNewMatch: json.isNewMatch };
     }
     return null;
+  }
+
+  async getSiteConfig(): Promise<SiteConfig | null> {
+    if (typeof window === 'undefined') return null;
+    const res = await fetch('/api/data?type=site_config', { cache: 'no-store' });
+    const json = await res.json();
+    return json.success ? json.siteConfig : null;
+  }
+
+  async updateSiteConfig(config: SiteConfig): Promise<SiteConfig> {
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'site_config', payload: config }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error guardando configuración web.');
+    return json.siteConfig;
+  }
+
+  async getSchools(): Promise<SchoolItem[]> {
+    if (typeof window === 'undefined') return [];
+    const res = await fetch('/api/data?type=schools', { cache: 'no-store' });
+    const json = await res.json();
+    return json.success && Array.isArray(json.schools) ? json.schools : [];
+  }
+
+  async createSchool(params: { name: string; location: string; ownerId: string; ownerName: string; plan?: 'free' | 'pro' }): Promise<SchoolItem> {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'school', payload: params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error creando escuela.');
+    return json.item;
+  }
+
+  async deleteSchool(schoolId: string): Promise<void> {
+    const res = await fetch(`/api/data?entity=school&id=${encodeURIComponent(schoolId)}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error eliminando escuela.');
+  }
+
+  async setSchoolPlan(schoolId: string, plan: 'free' | 'pro'): Promise<void> {
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'school_plan', id: schoolId, payload: { plan } }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error actualizando plan de escuela.');
+  }
+
+  async setTeacherPlan(teacherId: string, plan: 'free' | 'pro'): Promise<void> {
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'teacher_plan', id: teacherId, payload: { plan } }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error actualizando plan de profesor.');
+  }
+
+  async requestSchoolLink(params: {
+    schoolId: string;
+    teacherId: string;
+    teacherName: string;
+    direction: 'school_to_teacher' | 'teacher_to_school';
+  }): Promise<void> {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'school_link_request', payload: params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error enviando solicitud de vinculación.');
+  }
+
+  async respondSchoolLink(params: { schoolId: string; requestId?: string; teacherId: string; accept: boolean }): Promise<void> {
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'respond_link_request', payload: params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error respondiendo solicitud.');
+  }
+
+  async rsvpSocialEvent(params: { eventId: string; userId: string; name: string; avatarUrl?: string; danceRole?: string }): Promise<{ joined: boolean; attendees: SocialAttendee[] }> {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'rsvp_social', payload: params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error confirmando asistencia al social.');
+    return { joined: json.joined, attendees: json.attendees || [] };
+  }
+
+  async markSocialAttendance(eventId: string, studentUserId: string, status: 'present' | 'absent'): Promise<SocialAttendee[]> {
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'social_attendance', id: eventId, payload: { studentUserId, status } }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error guardando asistencia del evento.');
+    return json.attendees || [];
+  }
+
+  async getRewards(): Promise<RewardItem[]> {
+    if (typeof window === 'undefined') return [];
+    const res = await fetch('/api/data?type=rewards', { cache: 'no-store' });
+    const json = await res.json();
+    return json.success && Array.isArray(json.rewards) ? json.rewards : [];
+  }
+
+  async createReward(params: { title: string; description: string; costPoints: number; schoolId?: string; schoolName?: string; userId?: string }): Promise<RewardItem> {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'reward', payload: params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error creando premio.');
+    return json.item;
+  }
+
+  async redeemReward(rewardId: string, userId: string, userName: string): Promise<{ remainingPoints: number; redeemedBy: any[] }> {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'redeem_reward', payload: { rewardId, userId, userName } }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error canjeando premio.');
+    return { remainingPoints: json.remainingPoints, redeemedBy: json.redeemedBy || [] };
+  }
+
+  async deleteReward(rewardId: string): Promise<void> {
+    const res = await fetch(`/api/data?entity=reward&id=${encodeURIComponent(rewardId)}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error eliminando premio.');
   }
 
   async updateSocialEvent(id: string, payload: Partial<SocialEventItem>): Promise<void> {

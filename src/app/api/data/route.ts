@@ -4,72 +4,112 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server';
 const PRIMARY_ORG_ID = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
 const FALLBACK_USER_ID = 'ee1c44a2-b0eb-49f7-bf1c-af16512cad0f';
 
-function parseProgramDesc(desc: string | null | undefined): {
-  text: string;
-  level: string;
-  xpPoints: number;
-  modules: Array<{ id: string; title: string; videoUrl: string }>;
-  teacherIds: string[];
-  teacherNames: string[];
-} {
-  if (desc && desc.startsWith('{') && desc.endsWith('}')) {
+const DEFAULT_SITE_CONFIG = {
+  siteName: 'COMUNY DANCE',
+  siteTagline: 'Plataforma global y comunidad de baile',
+  heroTitle: 'Plataforma Integral de Gestión y Comunidad de Baile SBK',
+  heroSubtitle:
+    'Comuny Dance une a escuelas, profesores y bailarines de Salsa, Bachata y Kizomba con gestión de clases, eventos sociales, retos con Puntos de Ritmo y comunidad real.',
+  instagramUrl: '',
+  facebookUrl: '',
+  tiktokUrl: '',
+  youtubeUrl: '',
+};
+
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
-      const parsed = JSON.parse(desc);
-      return {
-        text: parsed.text || '',
-        level: parsed.level || 'Iniciación',
-        xpPoints: parsed.xpPoints || 100,
-        modules: Array.isArray(parsed.modules) ? parsed.modules : [],
-        teacherIds: Array.isArray(parsed.teacherIds) ? parsed.teacherIds : [],
-        teacherNames: Array.isArray(parsed.teacherNames) ? parsed.teacherNames : [],
-      };
+      return JSON.parse(trimmed) as T;
     } catch {
-      // plain text
+      return fallback;
     }
+  }
+  return fallback;
+}
+
+function parseProgramDesc(desc: string | null | undefined) {
+  const parsed = safeJsonParse<any>(desc, null);
+  if (parsed && typeof parsed === 'object') {
+    return {
+      text: parsed.text || '',
+      level: parsed.level || 'Iniciación',
+      xpPoints: parsed.xpPoints || 100,
+      modules: Array.isArray(parsed.modules) ? parsed.modules : [],
+      teacherIds: Array.isArray(parsed.teacherIds) ? parsed.teacherIds : [],
+      teacherNames: Array.isArray(parsed.teacherNames) ? parsed.teacherNames : [],
+      schoolId: parsed.schoolId || '',
+      schoolName: parsed.schoolName || '',
+    };
   }
   return {
     text: desc || '',
     level: 'Iniciación',
     xpPoints: 100,
-    modules: [{ id: 'm1', title: 'Módulo 1: Fundamentos', videoUrl: 'https://youtube.com' }],
-    teacherIds: [],
-    teacherNames: [],
+    modules: [{ id: 'm1', title: 'Módulo 1: Fundamentos', videoUrl: 'https://youtube.com', duration: '15 min', notes: '' }],
+    teacherIds: [] as string[],
+    teacherNames: [] as string[],
+    schoolId: '',
+    schoolName: '',
   };
 }
 
-function parseGroupMeta(rawName: string | null | undefined): {
-  name: string;
-  time: string;
-  teacherIds: string[];
-  teacherNames: string[];
-  attendance: Record<string, 'present' | 'absent'>;
-} {
-  if (rawName && rawName.startsWith('{') && rawName.endsWith('}')) {
-    try {
-      const parsed = JSON.parse(rawName);
-      return {
-        name: parsed.name || 'Clase SBK',
-        time: parsed.time || 'Horario programado',
-        teacherIds: Array.isArray(parsed.teacherIds) ? parsed.teacherIds : [],
-        teacherNames: Array.isArray(parsed.teacherNames) ? parsed.teacherNames : [],
-        attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
-      };
-    } catch {
-      // plain string
-    }
+function parseGroupMeta(rawName: string | null | undefined) {
+  const parsed = safeJsonParse<any>(rawName, null);
+  if (parsed && typeof parsed === 'object') {
+    return {
+      name: parsed.name || 'Clase SBK',
+      time: parsed.time || 'Horario programado',
+      teacherIds: Array.isArray(parsed.teacherIds) ? parsed.teacherIds : [],
+      teacherNames: Array.isArray(parsed.teacherNames) ? parsed.teacherNames : [],
+      schoolId: parsed.schoolId || '',
+      schoolName: parsed.schoolName || '',
+      createdById: parsed.createdById || '',
+      attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
+    };
   }
   return {
     name: rawName || 'Clase SBK',
     time: 'Horario programado',
-    teacherIds: [],
-    teacherNames: [],
-    attendance: {},
+    teacherIds: [] as string[],
+    teacherNames: [] as string[],
+    schoolId: '',
+    schoolName: '',
+    createdById: '',
+    attendance: {} as Record<string, 'present' | 'absent'>,
+  };
+}
+
+function parseQuestDesc(rawDesc: string | null | undefined) {
+  const parsed = safeJsonParse<any>(rawDesc, null);
+  if (parsed && typeof parsed === 'object') {
+    return {
+      program: parsed.program || 'General',
+      linkedType: parsed.linkedType || 'none',
+      linkedId: parsed.linkedId || '',
+      linkedName: parsed.linkedName || '',
+      rewardType: parsed.rewardType || 'points',
+      benefitText: parsed.benefitText || '',
+      submittedByUserIds: Array.isArray(parsed.submittedByUserIds) ? parsed.submittedByUserIds : [],
+      approvedUserIds: Array.isArray(parsed.approvedUserIds) ? parsed.approvedUserIds : [],
+    };
+  }
+  return {
+    program: rawDesc || 'General',
+    linkedType: 'none',
+    linkedId: '',
+    linkedName: '',
+    rewardType: 'points',
+    benefitText: '',
+    submittedByUserIds: [] as string[],
+    approvedUserIds: [] as string[],
   };
 }
 
 /**
  * GET /api/data
- * Fetches programs, sessions, quests, community posts, social events, and notifications from Supabase.
+ * Fetches programs, sessions, quests, community posts, social events, schools, site_config, rewards, and notifications from Supabase.
  */
 export async function GET(request: Request) {
   try {
@@ -79,6 +119,50 @@ export async function GET(request: Request) {
     const userId = url.searchParams.get('userId') || '';
 
     const result: Record<string, any> = { success: true };
+
+    if (type === 'all' || type === 'site_config' || type === 'schools') {
+      const { data: orgs, error: orgErr } = await supabase
+        .from('organizations')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (!orgErr && orgs) {
+        const primary = orgs.find((o: any) => o.id === PRIMARY_ORG_ID) || orgs[0];
+        if (type === 'all' || type === 'site_config') {
+          const cfg = safeJsonParse<any>(primary?.description, {});
+          result.siteConfig = {
+            siteName: cfg.siteName || DEFAULT_SITE_CONFIG.siteName,
+            siteTagline: cfg.siteTagline || DEFAULT_SITE_CONFIG.siteTagline,
+            heroTitle: cfg.heroTitle || DEFAULT_SITE_CONFIG.heroTitle,
+            heroSubtitle: cfg.heroSubtitle || DEFAULT_SITE_CONFIG.heroSubtitle,
+            instagramUrl: cfg.instagramUrl || '',
+            facebookUrl: cfg.facebookUrl || '',
+            tiktokUrl: cfg.tiktokUrl || '',
+            youtubeUrl: cfg.youtubeUrl || '',
+          };
+        }
+
+        if (type === 'all' || type === 'schools') {
+          result.schools = orgs
+            .map((o: any) => {
+              const meta = safeJsonParse<any>(o.description, {});
+              return {
+                id: o.id,
+                name: o.name,
+                slug: o.slug,
+                isPrimary: o.id === PRIMARY_ORG_ID,
+                ownerId: meta.ownerId || '',
+                ownerName: meta.ownerName || 'Dirección',
+                location: meta.location || 'Ciudad',
+                plan: (meta.plan as 'free' | 'pro') || 'free',
+                linkedTeacherIds: Array.isArray(meta.linkedTeacherIds) ? meta.linkedTeacherIds : [],
+                pendingRequests: Array.isArray(meta.pendingRequests) ? meta.pendingRequests : [],
+              };
+            })
+            .filter((s: any) => !s.isPrimary || s.ownerId);
+        }
+      }
+    }
 
     if (type === 'all' || type === 'programs') {
       const { data, error } = await supabase
@@ -98,9 +182,11 @@ export async function GET(request: Request) {
           xpPoints: meta.xpPoints,
           modules: meta.modules.length > 0
             ? meta.modules
-            : [{ id: `mod_${p.id}`, title: 'Módulo 1: Fundamentos', videoUrl: 'https://youtube.com' }],
+            : [{ id: `mod_${p.id}`, title: 'Módulo 1: Fundamentos', videoUrl: 'https://youtube.com', duration: '15 min', notes: '' }],
           teacherIds: meta.teacherIds,
           teacherNames: meta.teacherNames,
+          schoolId: meta.schoolId,
+          schoolName: meta.schoolName,
         };
       });
     }
@@ -152,6 +238,9 @@ export async function GET(request: Request) {
           waitlist,
           teacherIds: gMeta.teacherIds,
           teacherNames: gMeta.teacherNames,
+          schoolId: gMeta.schoolId,
+          schoolName: gMeta.schoolName,
+          createdById: gMeta.createdById,
           enrolledStudents,
         };
       });
@@ -163,26 +252,38 @@ export async function GET(request: Request) {
         .select('*, profiles(full_name)')
         .order('created_at', { ascending: false });
       if (error) throw new Error(`quests: ${error.message}`);
-      result.quests = (data || []).map((q: any) => ({
-        id: q.id,
-        title: q.title,
-        program: q.description || 'General',
-        points: q.points_reward || 20,
-        status: q.is_active === false ? 'approved' : 'submitted',
-        teacher: q.profiles?.full_name || 'Profesor',
-      }));
+      result.quests = (data || []).map((q: any) => {
+        const qMeta = parseQuestDesc(q.description);
+        return {
+          id: q.id,
+          title: q.title,
+          program: qMeta.program,
+          points: q.points_reward || 20,
+          status: q.is_active === false ? 'approved' : 'submitted',
+          teacher: q.profiles?.full_name || 'Profesor',
+          teacherId: q.created_by_teacher_id,
+          linkedType: qMeta.linkedType,
+          linkedId: qMeta.linkedId,
+          linkedName: qMeta.linkedName,
+          rewardType: qMeta.rewardType,
+          benefitText: qMeta.benefitText,
+          submittedByUserIds: qMeta.submittedByUserIds,
+          approvedUserIds: qMeta.approvedUserIds,
+        };
+      });
     }
 
     if (type === 'all' || type === 'community_posts') {
       const { data, error } = await supabase
         .from('community_posts')
-        .select('*, profiles(full_name, system_role)')
-        .or('media_url.is.null,media_url.neq.social_event')
+        .select('*, profiles(full_name, system_role, avatar_url)')
+        .or('media_url.is.null,and(media_url.neq.social_event,media_url.neq.reward_item)')
         .order('created_at', { ascending: false });
       if (error) throw new Error(`community_posts: ${error.message}`);
       result.communityPosts = (data || []).map((p: any) => ({
         id: p.id,
         user: p.profiles?.full_name || 'Miembro Comuny Dance',
+        avatarUrl: p.profiles?.avatar_url || '',
         role: (p.profiles?.system_role || 'MIEMBRO').toUpperCase(),
         time: new Date(p.created_at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
         content: p.content,
@@ -198,12 +299,7 @@ export async function GET(request: Request) {
         .order('created_at', { ascending: false });
       if (error) throw new Error(`social_events: ${error.message}`);
       result.socialEvents = (data || []).map((e: any) => {
-        let parsed: any = {};
-        try {
-          parsed = JSON.parse(e.content);
-        } catch {
-          parsed = { title: e.content };
-        }
+        const parsed = safeJsonParse<any>(e.content, { title: e.content });
         return {
           id: e.id,
           title: parsed.title || 'Evento Social SBK',
@@ -214,8 +310,38 @@ export async function GET(request: Request) {
           organizer: parsed.organizer || 'Comuny Dance',
           badge: parsed.badge || 'Social SBK',
           capacity: parsed.capacity || 100,
+          flyerUrl: parsed.flyerUrl || '',
+          schoolId: parsed.schoolId || '',
+          schoolName: parsed.schoolName || '',
+          ownerId: parsed.ownerId || e.user_id || '',
+          createdAt: e.created_at,
+          attendees: Array.isArray(parsed.attendees) ? parsed.attendees : [],
         };
       });
+    }
+
+    if (type === 'all' || type === 'rewards') {
+      const { data, error } = await supabase
+        .from('community_posts')
+        .select('*')
+        .eq('media_url', 'reward_item')
+        .order('created_at', { ascending: false });
+      if (!error && data) {
+        result.rewards = data.map((r: any) => {
+          const parsed = safeJsonParse<any>(r.content, { title: r.content });
+          return {
+            id: r.id,
+            title: parsed.title || 'Premio',
+            description: parsed.description || '',
+            costPoints: Number(parsed.costPoints) || 50,
+            schoolId: parsed.schoolId || '',
+            schoolName: parsed.schoolName || 'Comuny Dance',
+            redeemedBy: Array.isArray(parsed.redeemedBy) ? parsed.redeemedBy : [],
+          };
+        });
+      } else {
+        result.rewards = [];
+      }
     }
 
     if ((type === 'notifications' || type === 'all') && userId) {
@@ -227,10 +353,7 @@ export async function GET(request: Request) {
         .limit(30);
       if (!error && data) {
         result.notifications = data.map((n: any) => {
-          let parsedMsg: any = null;
-          if (n.message && n.message.startsWith('{') && n.message.endsWith('}')) {
-            try { parsedMsg = JSON.parse(n.message); } catch {}
-          }
+          const parsedMsg = safeJsonParse<any>(n.message, null);
           return {
             id: n.id,
             title: n.title,
@@ -241,6 +364,11 @@ export async function GET(request: Request) {
             fromUserId: parsedMsg?.fromUserId,
             fromUserName: parsedMsg?.fromUserName,
             emojiType: parsedMsg?.emojiType,
+            requestId: parsedMsg?.requestId,
+            schoolId: parsedMsg?.schoolId,
+            schoolName: parsedMsg?.schoolName,
+            teacherId: parsedMsg?.teacherId,
+            direction: parsedMsg?.direction,
           };
         });
       } else {
@@ -256,7 +384,7 @@ export async function GET(request: Request) {
 
 /**
  * POST /api/data
- * Creates a program, session, reservation, quest, community_post, social_event, or nudge_member in Supabase.
+ * Creates programs, sessions (enforcing free plan limits), reservations, quests, posts, social events (enforcing free plan limits), schools, link requests, rewards, redemptions, and toques with mutual Match.
  */
 export async function POST(request: Request) {
   try {
@@ -267,25 +395,129 @@ export async function POST(request: Request) {
     const { data: orgs } = await supabase.from('organizations').select('id').limit(1);
     const orgId = orgs?.[0]?.id || PRIMARY_ORG_ID;
 
+    if (entity === 'school') {
+      const slugBase = (payload.name || 'escuela').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const slug = `${slugBase}-${Date.now().toString().slice(-4)}`;
+      const metaDesc = JSON.stringify({
+        isSchool: true,
+        ownerId: payload.ownerId || '',
+        ownerName: payload.ownerName || 'Director',
+        location: payload.location || 'Ciudad',
+        plan: payload.plan || 'free',
+        linkedTeacherIds: [],
+        pendingRequests: [],
+      });
+
+      const { data, error } = await supabase
+        .from('organizations')
+        .insert({
+          name: payload.name,
+          slug,
+          description: metaDesc,
+        })
+        .select()
+        .single();
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+
+      return NextResponse.json({
+        success: true,
+        item: {
+          id: data.id,
+          name: data.name,
+          slug: data.slug,
+          isPrimary: false,
+          ownerId: payload.ownerId || '',
+          ownerName: payload.ownerName || 'Director',
+          location: payload.location || 'Ciudad',
+          plan: payload.plan || 'free',
+          linkedTeacherIds: [],
+          pendingRequests: [],
+        },
+      });
+    }
+
+    if (entity === 'school_link_request') {
+      const { schoolId, teacherId, teacherName, direction } = payload; // 'school_to_teacher' | 'teacher_to_school'
+      const { data: org } = await supabase.from('organizations').select('*').eq('id', schoolId).maybeSingle();
+      if (!org) return NextResponse.json({ success: false, error: 'Escuela no encontrada' }, { status: 404 });
+
+      const meta = safeJsonParse<any>(org.description, {});
+      const linked: string[] = Array.isArray(meta.linkedTeacherIds) ? meta.linkedTeacherIds : [];
+      if (linked.includes(teacherId)) {
+        return NextResponse.json({ success: false, error: 'Este profesor ya está vinculado a la escuela.' }, { status: 400 });
+      }
+
+      const pending: any[] = Array.isArray(meta.pendingRequests) ? meta.pendingRequests : [];
+      const alreadyPending = pending.find((r) => r.teacherId === teacherId && r.status === 'pending');
+      if (alreadyPending) {
+        return NextResponse.json({ success: false, error: 'Ya existe una solicitud pendiente para esta vinculación.' }, { status: 400 });
+      }
+
+      const reqId = `link_${Date.now()}`;
+      const newReq = {
+        id: reqId,
+        teacherId,
+        teacherName: teacherName || 'Profesor',
+        direction,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      meta.pendingRequests = [newReq, ...pending];
+
+      await supabase.from('organizations').update({ description: JSON.stringify(meta) }).eq('id', schoolId);
+
+      // Notify recipient
+      const recipientId = direction === 'school_to_teacher' ? teacherId : meta.ownerId;
+      if (recipientId) {
+        const title =
+          direction === 'school_to_teacher'
+            ? `🏛️ Invitación de ${org.name}`
+            : `🕺 Solicitud de ${teacherName || 'Profesor'}`;
+        const text =
+          direction === 'school_to_teacher'
+            ? `${org.name} quiere vincularte como profesor de su escuela.`
+            : `${teacherName || 'Un profesor'} solicita vincularse a tu escuela ${org.name}.`;
+        await supabase.from('notifications').insert({
+          user_id: recipientId,
+          title,
+          message: JSON.stringify({
+            text,
+            requestId: reqId,
+            schoolId,
+            schoolName: org.name,
+            teacherId,
+            direction,
+          }),
+          type: 'link_request',
+          is_read: false,
+        });
+      }
+
+      return NextResponse.json({ success: true, request: newReq });
+    }
+
     if (entity === 'program') {
       const modules = [
-        { id: `mod_${Date.now()}`, title: 'Módulo 1: Fundamentos Básicos', videoUrl: 'https://youtube.com' },
+        { id: `mod_${Date.now()}`, title: 'Módulo 1: Fundamentos Básicos', videoUrl: 'https://youtube.com', duration: '15 min', notes: '' },
       ];
       const teacherIds = Array.isArray(payload.teacherIds) ? payload.teacherIds.slice(0, 2) : [];
       const teacherNames = Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : [];
       const metaDesc = JSON.stringify({
         text: payload.description || `Programa de ${payload.discipline} nivel ${payload.level}`,
         level: payload.level || 'Iniciación',
-        xpPoints: 100,
+        xpPoints: Number(payload.xpPoints) || 100,
         modules,
         teacherIds,
         teacherNames,
+        schoolId: payload.schoolId || '',
+        schoolName: payload.schoolName || '',
       });
 
       const { data, error } = await supabase
         .from('programs')
         .insert({
-          organization_id: orgId,
+          organization_id: payload.schoolId || orgId,
           name: payload.name,
           discipline: payload.discipline || 'Salsa & Bachata',
           description: metaDesc,
@@ -304,15 +536,53 @@ export async function POST(request: Request) {
           level: payload.level || 'Iniciación',
           description: payload.description || `Nivel ${payload.level}`,
           modulesCount: 1,
-          xpPoints: 100,
+          xpPoints: Number(payload.xpPoints) || 100,
           modules,
           teacherIds,
           teacherNames,
+          schoolId: payload.schoolId || '',
+          schoolName: payload.schoolName || '',
         },
       });
     }
 
     if (entity === 'session') {
+      const creatorRole = payload.creatorRole || 'student';
+      const creatorId = payload.creatorId || '';
+      const schoolId = payload.schoolId || '';
+
+      // Plan limits check (bypassed only for superadmin)
+      if (creatorRole !== 'superadmin') {
+        const { data: allSessions } = await supabase.from('sessions').select('id, groups(name)');
+        const sessList = (allSessions || []).map((s: any) => parseGroupMeta(s.groups?.name));
+
+        if (creatorRole === 'owner' && schoolId) {
+          const { data: sch } = await supabase.from('organizations').select('description').eq('id', schoolId).maybeSingle();
+          const schPlan = safeJsonParse<any>(sch?.description, {}).plan || 'free';
+          if (schPlan === 'free') {
+            const schoolCount = sessList.filter((g) => g.schoolId === schoolId).length;
+            if (schoolCount >= 15) {
+              return NextResponse.json(
+                { success: false, error: 'Límite del Plan Gratis alcanzado: máximo 15 clases activas por escuela. Solicita Plan Pro al SuperAdmin.' },
+                { status: 403 }
+              );
+            }
+          }
+        } else if (creatorRole === 'teacher' && creatorId) {
+          const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', creatorId).maybeSingle();
+          const tPlan = safeJsonParse<any>(prof?.nickname, {}).plan || 'free';
+          if (tPlan === 'free') {
+            const tCount = sessList.filter((g) => g.createdById === creatorId || g.teacherIds.includes(creatorId)).length;
+            if (tCount >= 10) {
+              return NextResponse.json(
+                { success: false, error: 'Límite del Plan Gratis alcanzado: máximo 10 clases activas por profesor. Solicita Plan Pro al SuperAdmin.' },
+                { status: 403 }
+              );
+            }
+          }
+        }
+      }
+
       const teacherIds = Array.isArray(payload.teacherIds) ? payload.teacherIds.slice(0, 2) : [];
       const teacherNames = Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : [];
       const groupMeta = JSON.stringify({
@@ -320,13 +590,16 @@ export async function POST(request: Request) {
         time: payload.time || 'Horario programado',
         teacherIds,
         teacherNames,
+        schoolId: schoolId || '',
+        schoolName: payload.schoolName || '',
+        createdById: creatorId,
         attendance: {},
       });
 
       const { data: group, error: grpErr } = await supabase
         .from('groups')
         .insert({
-          organization_id: orgId,
+          organization_id: schoolId || orgId,
           name: groupMeta,
           teacher_id: teacherIds[0] || null,
           capacity_total: payload.capacity || 20,
@@ -344,7 +617,7 @@ export async function POST(request: Request) {
       const { data: sess, error: sessErr } = await supabase
         .from('sessions')
         .insert({
-          organization_id: orgId,
+          organization_id: schoolId || orgId,
           group_id: group.id,
           teacher_id: teacherIds[0] || null,
           start_time: startTime.toISOString(),
@@ -373,6 +646,9 @@ export async function POST(request: Request) {
           waitlist: 0,
           teacherIds,
           teacherNames,
+          schoolId: schoolId || '',
+          schoolName: payload.schoolName || '',
+          createdById: creatorId,
           enrolledStudents: [],
         },
       });
@@ -384,20 +660,15 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: false, error: 'Debes iniciar sesión para inscribirte.' }, { status: 401 });
       }
 
-      // Enforce student-only enrollment
       const [profRes, orgRes] = await Promise.all([
         supabase.from('profiles').select('system_role').eq('id', userId).maybeSingle(),
         supabase.from('organization_members').select('role').eq('user_id', userId).maybeSingle(),
       ]);
       const userRole = profRes.data?.system_role === 'superadmin' ? 'superadmin' : (orgRes.data?.role || 'student');
       if (userRole !== 'student') {
-        return NextResponse.json(
-          { success: false, error: 'Solo los alumnos pueden inscribirse en las clases.' },
-          { status: 403 }
-        );
+        return NextResponse.json({ success: false, error: 'Solo los alumnos pueden inscribirse en las clases.' }, { status: 403 });
       }
 
-      // Prevent duplicate reservation
       const { data: already } = await supabase
         .from('reservations')
         .select('id')
@@ -407,10 +678,7 @@ export async function POST(request: Request) {
         .maybeSingle();
 
       if (already) {
-        return NextResponse.json(
-          { success: false, error: 'Ya estás inscrito en esta clase.' },
-          { status: 400 }
-        );
+        return NextResponse.json({ success: false, error: 'Ya estás inscrito en esta clase.' }, { status: 400 });
       }
 
       const { data: sess } = await supabase.from('sessions').select('capacity_total').eq('id', payload.sessionId).maybeSingle();
@@ -442,14 +710,25 @@ export async function POST(request: Request) {
 
     if (entity === 'quest') {
       const teacherId = payload.teacherId && payload.teacherId.includes('-') ? payload.teacherId : FALLBACK_USER_ID;
+      const questMeta = JSON.stringify({
+        program: payload.program || 'General',
+        linkedType: payload.linkedType || 'none',
+        linkedId: payload.linkedId || '',
+        linkedName: payload.linkedName || '',
+        rewardType: payload.rewardType || 'points',
+        benefitText: payload.benefitText || '',
+        submittedByUserIds: [],
+        approvedUserIds: [],
+      });
+
       const { data, error } = await supabase
         .from('quests')
         .insert({
           organization_id: orgId,
           created_by_teacher_id: teacherId,
           title: payload.title,
-          description: payload.program || 'Reto técnico de baile',
-          points_reward: payload.points || 20,
+          description: questMeta,
+          points_reward: Number(payload.points) || 20,
           is_active: true,
         })
         .select()
@@ -462,12 +741,32 @@ export async function POST(request: Request) {
         item: {
           id: data.id,
           title: data.title,
-          program: data.description,
+          program: payload.program || 'General',
           points: data.points_reward,
           status: 'submitted',
           teacher: payload.teacherName || 'Profesor',
+          teacherId,
+          linkedType: payload.linkedType || 'none',
+          linkedId: payload.linkedId || '',
+          linkedName: payload.linkedName || '',
+          rewardType: payload.rewardType || 'points',
+          benefitText: payload.benefitText || '',
+          submittedByUserIds: [],
+          approvedUserIds: [],
         },
       });
+    }
+
+    if (entity === 'submit_quest') {
+      const { questId, studentUserId } = payload;
+      const { data: q } = await supabase.from('quests').select('*').eq('id', questId).maybeSingle();
+      if (!q) return NextResponse.json({ success: false, error: 'Reto no encontrado' }, { status: 404 });
+      const meta = parseQuestDesc(q.description);
+      if (!meta.submittedByUserIds.includes(studentUserId)) {
+        meta.submittedByUserIds.push(studentUserId);
+      }
+      await supabase.from('quests').update({ description: JSON.stringify(meta) }).eq('id', questId);
+      return NextResponse.json({ success: true, submittedByUserIds: meta.submittedByUserIds });
     }
 
     if (entity === 'community_post') {
@@ -489,6 +788,7 @@ export async function POST(request: Request) {
         item: {
           id: data.id,
           user: payload.userName || 'Miembro Comuny Dance',
+          avatarUrl: payload.avatarUrl || '',
           role: (payload.userRole || 'MIEMBRO').toUpperCase(),
           time: 'Justo ahora',
           content: data.content,
@@ -498,7 +798,41 @@ export async function POST(request: Request) {
     }
 
     if (entity === 'social_event') {
+      const creatorRole = payload.creatorRole || 'owner';
       const userId = payload.userId && payload.userId.includes('-') ? payload.userId : FALLBACK_USER_ID;
+      const schoolId = payload.schoolId || '';
+
+      // Plan limits check for School ('owner') on 'free' plan: max 2/week or 8/month
+      if (creatorRole === 'owner') {
+        let schPlan = 'free';
+        if (schoolId) {
+          const { data: sch } = await supabase.from('organizations').select('description').eq('id', schoolId).maybeSingle();
+          schPlan = safeJsonParse<any>(sch?.description, {}).plan || 'free';
+        }
+        if (schPlan === 'free') {
+          const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+          const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+          const { data: recentEvents } = await supabase
+            .from('community_posts')
+            .select('created_at, content, user_id')
+            .eq('media_url', 'social_event')
+            .gte('created_at', thirtyDaysAgo);
+
+          const myEvents = (recentEvents || []).filter((ev: any) => {
+            const p = safeJsonParse<any>(ev.content, {});
+            return (schoolId && p.schoolId === schoolId) || p.ownerId === userId || ev.user_id === userId;
+          });
+          const weekCount = myEvents.filter((ev: any) => ev.created_at >= sevenDaysAgo).length;
+
+          if (weekCount >= 2 || myEvents.length >= 8) {
+            return NextResponse.json(
+              { success: false, error: 'Límite del Plan Gratis alcanzado: máximo 2 eventos por semana (8 al mes). Solicita Plan Pro al SuperAdmin.' },
+              { status: 403 }
+            );
+          }
+        }
+      }
+
       const eventPayload = {
         title: payload.title,
         date: payload.date,
@@ -508,11 +842,16 @@ export async function POST(request: Request) {
         organizer: payload.organizer || 'Comuny Dance',
         badge: payload.badge || 'Social SBK',
         capacity: payload.capacity || 100,
+        flyerUrl: payload.flyerUrl || '',
+        schoolId: schoolId || '',
+        schoolName: payload.schoolName || '',
+        ownerId: userId,
+        attendees: [],
       };
       const { data, error } = await supabase
         .from('community_posts')
         .insert({
-          organization_id: orgId,
+          organization_id: schoolId || orgId,
           user_id: userId,
           content: JSON.stringify(eventPayload),
           media_url: 'social_event',
@@ -527,21 +866,143 @@ export async function POST(request: Request) {
         item: {
           id: data.id,
           ...eventPayload,
+          createdAt: data.created_at,
         },
       });
     }
 
+    if (entity === 'rsvp_social') {
+      const { eventId, userId, name, avatarUrl, danceRole } = payload;
+      const { data: ev } = await supabase.from('community_posts').select('content').eq('id', eventId).maybeSingle();
+      if (!ev) return NextResponse.json({ success: false, error: 'Evento no encontrado' }, { status: 404 });
+
+      const parsed = safeJsonParse<any>(ev.content, {});
+      const attendees: any[] = Array.isArray(parsed.attendees) ? parsed.attendees : [];
+      const existsIdx = attendees.findIndex((a) => a.userId === userId);
+      let joined = false;
+
+      if (existsIdx >= 0) {
+        attendees.splice(existsIdx, 1);
+        joined = false;
+      } else {
+        attendees.push({
+          userId,
+          name: name || 'Bailarín',
+          avatarUrl: avatarUrl || '',
+          danceRole: danceRole || 'both',
+          attendance: 'pending',
+        });
+        joined = true;
+      }
+      parsed.attendees = attendees;
+
+      await supabase.from('community_posts').update({ content: JSON.stringify(parsed) }).eq('id', eventId);
+      return NextResponse.json({ success: true, joined, attendees });
+    }
+
+    if (entity === 'reward') {
+      const rewardPayload = {
+        title: payload.title,
+        description: payload.description || '',
+        costPoints: Number(payload.costPoints) || 50,
+        schoolId: payload.schoolId || '',
+        schoolName: payload.schoolName || 'Comuny Dance',
+        redeemedBy: [],
+      };
+      const { data, error } = await supabase
+        .from('community_posts')
+        .insert({
+          organization_id: payload.schoolId || orgId,
+          user_id: payload.userId || FALLBACK_USER_ID,
+          content: JSON.stringify(rewardPayload),
+          media_url: 'reward_item',
+        })
+        .select()
+        .single();
+
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true, item: { id: data.id, ...rewardPayload } });
+    }
+
+    if (entity === 'redeem_reward') {
+      const { rewardId, userId, userName } = payload;
+      const [rewRes, profRes] = await Promise.all([
+        supabase.from('community_posts').select('content').eq('id', rewardId).maybeSingle(),
+        supabase.from('profiles').select('nickname').eq('id', userId).maybeSingle(),
+      ]);
+
+      if (!rewRes.data) return NextResponse.json({ success: false, error: 'Premio no encontrado' }, { status: 404 });
+      const reward = safeJsonParse<any>(rewRes.data.content, {});
+      const profMeta = safeJsonParse<any>(profRes.data?.nickname, {});
+      const currentPts = Number(profMeta.ritmoPoints) || 0;
+      const cost = Number(reward.costPoints) || 50;
+
+      if (currentPts < cost) {
+        return NextResponse.json(
+          { success: false, error: `Te faltan Puntos de Ritmo (${currentPts}/${cost} pts).` },
+          { status: 400 }
+        );
+      }
+
+      profMeta.ritmoPoints = currentPts - cost;
+      const redeemedBy = Array.isArray(reward.redeemedBy) ? reward.redeemedBy : [];
+      redeemedBy.unshift({ userId, userName: userName || 'Alumno', redeemedAt: new Date().toISOString() });
+      reward.redeemedBy = redeemedBy;
+
+      await Promise.all([
+        supabase.from('profiles').update({ nickname: JSON.stringify(profMeta) }).eq('id', userId),
+        supabase.from('community_posts').update({ content: JSON.stringify(reward) }).eq('id', rewardId),
+        supabase.from('notifications').insert({
+          user_id: userId,
+          title: `🎁 Premio Canjeado: ${reward.title}`,
+          message: `Has canjeado "${reward.title}" por ${cost} Puntos de Ritmo. Saldo restante: ${profMeta.ritmoPoints} pts.`,
+          type: 'quest',
+          is_read: false,
+        }),
+      ]);
+
+      return NextResponse.json({ success: true, remainingPoints: profMeta.ritmoPoints, redeemedBy });
+    }
+
     if (entity === 'nudge_member') {
       const { targetUserId, emojiType, fromUserId, fromUserName } = payload;
-      const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', targetUserId).maybeSingle();
-      let meta: any = {};
-      if (prof?.nickname && prof.nickname.startsWith('{') && prof.nickname.endsWith('}')) {
-        try { meta = JSON.parse(prof.nickname); } catch {}
-      }
+      const [targetProf, senderProf] = await Promise.all([
+        supabase.from('profiles').select('nickname, full_name').eq('id', targetUserId).maybeSingle(),
+        fromUserId ? supabase.from('profiles').select('nickname, full_name').eq('id', fromUserId).maybeSingle() : Promise.resolve({ data: null }),
+      ]);
+
+      const meta = safeJsonParse<any>(targetProf.data?.nickname, {});
       const fires = (meta.fires || 0) + (emojiType === 'fire' ? 1 : 0);
       const claps = (meta.claps || 0) + (emojiType === 'clap' ? 1 : 0);
       meta.fires = fires;
       meta.claps = claps;
+
+      const receivedFrom: string[] = Array.isArray(meta.receivedToquesFrom) ? meta.receivedToquesFrom : [];
+      if (fromUserId && !receivedFrom.includes(fromUserId)) {
+        receivedFrom.push(fromUserId);
+      }
+      meta.receivedToquesFrom = receivedFrom;
+
+      // Check for mutual match!
+      let isNewMatch = false;
+      const senderMeta = safeJsonParse<any>(senderProf?.data?.nickname, {});
+      const senderReceivedFrom: string[] = Array.isArray(senderMeta.receivedToquesFrom) ? senderMeta.receivedToquesFrom : [];
+
+      if (fromUserId && senderReceivedFrom.includes(targetUserId)) {
+        const targetMatches: string[] = Array.isArray(meta.matchedUserIds) ? meta.matchedUserIds : [];
+        const senderMatches: string[] = Array.isArray(senderMeta.matchedUserIds) ? senderMeta.matchedUserIds : [];
+        if (!targetMatches.includes(fromUserId)) {
+          targetMatches.push(fromUserId);
+          isNewMatch = true;
+        }
+        if (!senderMatches.includes(targetUserId)) {
+          senderMatches.push(targetUserId);
+          isNewMatch = true;
+        }
+        meta.matchedUserIds = targetMatches;
+        senderMeta.matchedUserIds = senderMatches;
+        await supabase.from('profiles').update({ nickname: JSON.stringify(senderMeta), updated_at: new Date().toISOString() }).eq('id', fromUserId);
+      }
 
       const { error } = await supabase
         .from('profiles')
@@ -550,26 +1011,44 @@ export async function POST(request: Request) {
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
 
-      // Insert real notification for targetUserId so they see who sent it and can return it
       const senderName = fromUserName || 'Un compañero';
       const emoji = emojiType === 'fire' ? '🔥' : '👏';
       const notifTitle = emojiType === 'fire' ? `🔥 ${senderName} te envió fuego` : `👏 ${senderName} te aplaudió`;
-      const notifMsg = JSON.stringify({
-        text: `${emoji} ${senderName} te ha enviado un toque en Comuny Dance.`,
-        fromUserId: fromUserId || '',
-        fromUserName: senderName,
-        emojiType,
-      });
 
       await supabase.from('notifications').insert({
         user_id: targetUserId,
         title: notifTitle,
-        message: notifMsg,
+        message: JSON.stringify({
+          text: `${emoji} ${senderName} te ha enviado un toque en Comuny Dance.`,
+          fromUserId: fromUserId || '',
+          fromUserName: senderName,
+          emojiType,
+        }),
         type: 'toque',
         is_read: false,
       });
 
-      return NextResponse.json({ success: true, fires, claps });
+      if (isNewMatch && fromUserId) {
+        const targetName = targetProf.data?.full_name || 'tu compañero';
+        await supabase.from('notifications').insert([
+          {
+            user_id: targetUserId,
+            title: `✨ ¡Match de Ritmo con ${senderName}!`,
+            message: `Ambos os disteis toque. Ya podéis ver vuestras redes sociales en Integrantes.`,
+            type: 'announcement',
+            is_read: false,
+          },
+          {
+            user_id: fromUserId,
+            title: `✨ ¡Match de Ritmo con ${targetName}!`,
+            message: `Ambos os disteis toque. Ya podéis ver vuestras redes sociales en Integrantes.`,
+            type: 'announcement',
+            is_read: false,
+          },
+        ]);
+      }
+
+      return NextResponse.json({ success: true, fires, claps, isNewMatch });
     }
 
     return NextResponse.json({ success: false, error: 'Entidad desconocida' }, { status: 400 });
@@ -580,7 +1059,7 @@ export async function POST(request: Request) {
 
 /**
  * PATCH /api/data
- * Updates a program, session, social_event, community_post, attendance, quest approval, post reaction, or notifications read state.
+ * Updates site_config, schools/plans, link responses, programs, sessions, social_events, attendance, community_posts, quests, and notifications.
  */
 export async function PATCH(request: Request) {
   try {
@@ -588,14 +1067,93 @@ export async function PATCH(request: Request) {
     const body = await request.json();
     const { entity, id, payload } = body;
 
+    if (entity === 'site_config') {
+      const { data: org } = await supabase.from('organizations').select('description').eq('id', PRIMARY_ORG_ID).maybeSingle();
+      const existing = safeJsonParse<any>(org?.description, {});
+      const updated = {
+        ...existing,
+        siteName: payload.siteName ?? DEFAULT_SITE_CONFIG.siteName,
+        siteTagline: payload.siteTagline ?? DEFAULT_SITE_CONFIG.siteTagline,
+        heroTitle: payload.heroTitle ?? DEFAULT_SITE_CONFIG.heroTitle,
+        heroSubtitle: payload.heroSubtitle ?? DEFAULT_SITE_CONFIG.heroSubtitle,
+        instagramUrl: payload.instagramUrl ?? '',
+        facebookUrl: payload.facebookUrl ?? '',
+        tiktokUrl: payload.tiktokUrl ?? '',
+        youtubeUrl: payload.youtubeUrl ?? '',
+      };
+
+      const { error } = await supabase
+        .from('organizations')
+        .update({ name: updated.siteName, description: JSON.stringify(updated), updated_at: new Date().toISOString() })
+        .eq('id', PRIMARY_ORG_ID);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true, siteConfig: updated });
+    }
+
+    if (entity === 'school_plan') {
+      const { data: org } = await supabase.from('organizations').select('description').eq('id', id).maybeSingle();
+      if (!org) return NextResponse.json({ success: false, error: 'Escuela no encontrada' }, { status: 404 });
+      const meta = safeJsonParse<any>(org.description, {});
+      meta.plan = payload.plan === 'pro' ? 'pro' : 'free';
+      const { error } = await supabase.from('organizations').update({ description: JSON.stringify(meta) }).eq('id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true, plan: meta.plan });
+    }
+
+    if (entity === 'teacher_plan') {
+      const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', id).maybeSingle();
+      if (!prof) return NextResponse.json({ success: false, error: 'Profesor no encontrado' }, { status: 404 });
+      const meta = safeJsonParse<any>(prof.nickname, {});
+      meta.plan = payload.plan === 'pro' ? 'pro' : 'free';
+      const { error } = await supabase.from('profiles').update({ nickname: JSON.stringify(meta) }).eq('id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true, plan: meta.plan });
+    }
+
+    if (entity === 'respond_link_request') {
+      const { schoolId, requestId, teacherId, accept } = payload;
+      const { data: org } = await supabase.from('organizations').select('*').eq('id', schoolId).maybeSingle();
+      if (!org) return NextResponse.json({ success: false, error: 'Escuela no encontrada' }, { status: 404 });
+
+      const meta = safeJsonParse<any>(org.description, {});
+      const pending: any[] = Array.isArray(meta.pendingRequests) ? meta.pendingRequests : [];
+      const reqItem = pending.find((r) => r.id === requestId || r.teacherId === teacherId);
+      meta.pendingRequests = pending.filter((r) => r.id !== requestId && r.teacherId !== teacherId);
+
+      const linked: string[] = Array.isArray(meta.linkedTeacherIds) ? meta.linkedTeacherIds : [];
+      if (accept && teacherId && !linked.includes(teacherId)) {
+        linked.push(teacherId);
+      }
+      meta.linkedTeacherIds = linked;
+
+      await supabase.from('organizations').update({ description: JSON.stringify(meta) }).eq('id', schoolId);
+
+      const notifyUserId = reqItem?.direction === 'school_to_teacher' ? meta.ownerId : teacherId;
+      if (notifyUserId) {
+        await supabase.from('notifications').insert({
+          user_id: notifyUserId,
+          title: accept ? `✅ Vinculación aceptada (${org.name})` : `❌ Vinculación rechazada (${org.name})`,
+          message: accept
+            ? `La vinculación entre ${reqItem?.teacherName || 'el profesor'} y ${org.name} ha sido aceptada.`
+            : `La solicitud de vinculación con ${org.name} fue rechazada.`,
+          type: 'announcement',
+          is_read: false,
+        });
+      }
+
+      return NextResponse.json({ success: true, linkedTeacherIds: linked });
+    }
+
     if (entity === 'program') {
       const metaDesc = JSON.stringify({
         text: payload.description || '',
         level: payload.level || 'Iniciación',
-        xpPoints: payload.xpPoints || 100,
+        xpPoints: Number(payload.xpPoints) || 100,
         modules: payload.modules || [],
         teacherIds: Array.isArray(payload.teacherIds) ? payload.teacherIds.slice(0, 2) : [],
         teacherNames: Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : [],
+        schoolId: payload.schoolId || '',
+        schoolName: payload.schoolName || '',
       });
 
       const { error } = await supabase
@@ -622,11 +1180,11 @@ export async function PATCH(request: Request) {
       const teacherNames = Array.isArray(payload.teacherNames) ? payload.teacherNames.slice(0, 2) : existingMeta.teacherNames;
 
       const updatedGroupMeta = JSON.stringify({
+        ...existingMeta,
         name: payload.name ?? existingMeta.name,
         time: payload.time ?? existingMeta.time,
         teacherIds,
         teacherNames,
-        attendance: existingMeta.attendance,
       });
 
       await supabase
@@ -653,7 +1211,7 @@ export async function PATCH(request: Request) {
     }
 
     if (entity === 'attendance') {
-      const { studentUserId, status } = payload; // 'present' | 'absent'
+      const { studentUserId, status } = payload;
       const { data: sess } = await supabase.from('sessions').select('group_id').eq('id', id).maybeSingle();
       if (!sess) return NextResponse.json({ success: false, error: 'Clase no encontrada' }, { status: 404 });
 
@@ -671,15 +1229,16 @@ export async function PATCH(request: Request) {
     }
 
     if (entity === 'social_event') {
+      const { data: existing } = await supabase.from('community_posts').select('content').eq('id', id).maybeSingle();
+      const prev = safeJsonParse<any>(existing?.content, {});
       const eventPayload = {
-        title: payload.title,
-        date: payload.date,
-        location: payload.location,
-        description: payload.description || '',
-        price: payload.price || 'Entrada Libre',
-        organizer: payload.organizer || 'Comuny Dance',
-        badge: payload.badge || 'Social SBK',
-        capacity: payload.capacity || 100,
+        ...prev,
+        title: payload.title ?? prev.title,
+        date: payload.date ?? prev.date,
+        location: payload.location ?? prev.location,
+        description: payload.description ?? prev.description ?? '',
+        price: payload.price ?? prev.price ?? 'Entrada Libre',
+        flyerUrl: payload.flyerUrl !== undefined ? payload.flyerUrl : prev.flyerUrl || '',
       };
       const { error } = await supabase
         .from('community_posts')
@@ -688,6 +1247,18 @@ export async function PATCH(request: Request) {
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
       return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'social_attendance') {
+      const { studentUserId, status } = payload;
+      const { data: ev } = await supabase.from('community_posts').select('content').eq('id', id).maybeSingle();
+      if (!ev) return NextResponse.json({ success: false, error: 'Evento no encontrado' }, { status: 404 });
+      const parsed = safeJsonParse<any>(ev.content, {});
+      parsed.attendees = (Array.isArray(parsed.attendees) ? parsed.attendees : []).map((a: any) =>
+        a.userId === studentUserId ? { ...a, attendance: status } : a
+      );
+      await supabase.from('community_posts').update({ content: JSON.stringify(parsed) }).eq('id', id);
+      return NextResponse.json({ success: true, attendees: parsed.attendees });
     }
 
     if (entity === 'community_post') {
@@ -701,13 +1272,39 @@ export async function PATCH(request: Request) {
     }
 
     if (entity === 'approve_quest') {
+      const { data: q } = await supabase.from('quests').select('*').eq('id', id).maybeSingle();
+      if (!q) return NextResponse.json({ success: false, error: 'Reto no encontrado' }, { status: 404 });
+
+      const meta = parseQuestDesc(q.description);
+      const studentUserId = payload?.studentUserId || '';
+      const pts = Number(q.points_reward) || 20;
+
+      if (studentUserId) {
+        if (!meta.approvedUserIds.includes(studentUserId)) {
+          meta.approvedUserIds.push(studentUserId);
+          const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', studentUserId).maybeSingle();
+          const pMeta = safeJsonParse<any>(prof?.nickname, {});
+          pMeta.ritmoPoints = (Number(pMeta.ritmoPoints) || 0) + pts;
+          await supabase.from('profiles').update({ nickname: JSON.stringify(pMeta) }).eq('id', studentUserId);
+          await supabase.from('notifications').insert({
+            user_id: studentUserId,
+            title: `🏆 Reto Completado: ${q.title}`,
+            message: meta.benefitText
+              ? `¡Has ganado +${pts} Puntos de Ritmo y el beneficio: ${meta.benefitText}!`
+              : `¡Has ganado +${pts} Puntos de Ritmo!`,
+            type: 'quest',
+            is_read: false,
+          });
+        }
+      }
+
       const { error } = await supabase
         .from('quests')
-        .update({ is_active: false, updated_at: new Date().toISOString() })
+        .update({ is_active: studentUserId ? true : false, description: JSON.stringify(meta), updated_at: new Date().toISOString() })
         .eq('id', id);
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, approvedUserIds: meta.approvedUserIds });
     }
 
     if (entity === 'react_post') {
@@ -739,7 +1336,7 @@ export async function PATCH(request: Request) {
 
 /**
  * DELETE /api/data
- * Deletes a program, session, social_event, or community_post from Supabase.
+ * Deletes a program, session, social_event, community_post, quest, reward, or school from Supabase.
  */
 export async function DELETE(request: Request) {
   try {
@@ -769,8 +1366,23 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: true });
     }
 
-    if (entity === 'social_event' || entity === 'community_post') {
+    if (entity === 'social_event' || entity === 'community_post' || entity === 'reward') {
       const { error } = await supabase.from('community_posts').delete().eq('id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'quest') {
+      const { error } = await supabase.from('quests').delete().eq('id', id);
+      if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+
+    if (entity === 'school') {
+      if (id === PRIMARY_ORG_ID) {
+        return NextResponse.json({ success: false, error: 'No se puede eliminar la organización principal.' }, { status: 400 });
+      }
+      const { error } = await supabase.from('organizations').delete().eq('id', id);
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
       return NextResponse.json({ success: true });
     }

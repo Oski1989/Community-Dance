@@ -18,6 +18,10 @@ interface ProfileMeta {
   password?: string;
   fires?: number;
   claps?: number;
+  socialVisibility?: 'public' | 'match_only';
+  matchedUserIds?: string[];
+  ritmoPoints?: number;
+  plan?: 'free' | 'pro';
 }
 
 function parseMeta(nickname: string | null | undefined): ProfileMeta {
@@ -90,6 +94,10 @@ export async function GET() {
         password: meta.password || undefined,
         fires: meta.fires || 0,
         claps: meta.claps || 0,
+        socialVisibility: meta.socialVisibility || 'public',
+        matchedUserIds: Array.isArray(meta.matchedUserIds) ? meta.matchedUserIds : [],
+        ritmoPoints: meta.ritmoPoints || 0,
+        plan: meta.plan || 'free',
       };
     });
 
@@ -256,6 +264,10 @@ export async function PATCH(request: Request) {
       ...(updates.tiktok !== undefined ? { tiktok: updates.tiktok } : {}),
       ...(updates.facebook !== undefined ? { facebook: updates.facebook } : {}),
       ...(updates.youtube !== undefined ? { youtube: updates.youtube } : {}),
+      ...(updates.socialVisibility !== undefined ? { socialVisibility: updates.socialVisibility } : {}),
+      ...(updates.matchedUserIds !== undefined ? { matchedUserIds: updates.matchedUserIds } : {}),
+      ...(updates.ritmoPoints !== undefined ? { ritmoPoints: updates.ritmoPoints } : {}),
+      ...(updates.plan !== undefined ? { plan: updates.plan } : {}),
       ...(updates.password !== undefined && updates.password.trim() !== '' ? { password: updates.password } : {}),
     };
 

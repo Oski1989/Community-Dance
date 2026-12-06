@@ -19,6 +19,7 @@ interface NavbarProps {
   onLogoutClick?: () => void;
   onMobileMenuToggle?: () => void;
   onBackupDownload?: () => void;
+  siteName?: string;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -38,6 +39,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogoutClick,
   onMobileMenuToggle,
   onBackupDownload,
+  siteName = 'COMUNY DANCE',
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
@@ -48,6 +50,12 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'community', label: 'Muro Social', icon: '💬' },
     { id: 'members_public', label: 'Integrantes', icon: '👥' },
     { id: 'socials', label: 'Eventos Sociales', icon: '🎉' },
+    ...(isLoggedIn
+      ? [
+          { id: 'rankings', label: 'Rankings', icon: '🏅' },
+          { id: 'calendar', label: 'Calendario', icon: '🎂' },
+        ]
+      : []),
   ];
 
   const getRoleLabel = (role: string) => {
@@ -97,7 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               CD
             </div>
             <span className="font-heading font-extrabold text-xl tracking-tight text-white">
-              COMUNY <span className="gradient-text-violet">DANCE</span>
+              {siteName}
             </span>
           </div>
 

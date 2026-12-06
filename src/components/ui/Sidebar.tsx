@@ -24,44 +24,58 @@ export const Sidebar: React.FC<SidebarProps> = ({
       case 'superadmin':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
-          { id: 'saas_management', label: 'Gestión Global SaaS', icon: '👑' },
+          { id: 'saas_management', label: 'Panel SaaS, Web & Escuelas', icon: '👑' },
+          { id: 'invitations', label: 'Usuarios & Roles (Global)', icon: '⚙️' },
           { id: 'dashboard', label: 'Resumen KPI & Dirección', icon: '📊' },
-          { id: 'invitations', label: 'Gestión de Equipos & Roles', icon: '⚙️' },
-          { id: 'quests', label: 'Retos & Quests Globales', icon: '🏆' },
+          { id: 'quests', label: 'Retos & Canjes', icon: '🏆' },
+          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
+          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'owner':
+        return [
+          { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
+          { id: 'school_management', label: 'Mi Escuela & Profesores', icon: '🏛️' },
+          { id: 'dashboard', label: 'Resumen KPI Escuela', icon: '📊' },
+          { id: 'reservations', label: 'Mis Clases & Listas', icon: '📅' },
+          { id: 'quests', label: 'Retos & Canjes', icon: '🏆' },
+          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
+          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
+        ];
       case 'admin':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'dashboard', label: 'Resumen KPI & Dirección', icon: '📊' },
-          { id: 'reservations', label: 'Reservas & Control Aforos', icon: '📅' },
+          { id: 'reservations', label: 'Clases & Control Aforos', icon: '📅' },
           { id: 'attendance', label: 'Asistencia & Check-In', icon: '📋' },
-          { id: 'payments', label: 'Pagos & Finanzas', icon: '💳' },
-          { id: 'quests', label: 'Retos & Quests', icon: '🏆' },
-          { id: 'invitations', label: 'Gestión de Equipos', icon: '⚙️' },
+          { id: 'quests', label: 'Retos & Canjes', icon: '🏆' },
+          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
+          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'teacher':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
-          { id: 'programs', label: 'Editar Temarios & Vídeos', icon: '💃' },
-          { id: 'reservations', label: 'Reservas de Mis Clases', icon: '📅' },
-          { id: 'attendance', label: 'Pasar Asistencia', icon: '📋' },
-          { id: 'quests', label: 'Revisar Retos Entregados', icon: '🏆' },
+          { id: 'school_management', label: 'Escuelas & Vinculaciones', icon: '🏛️' },
+          { id: 'programs', label: 'Mis Temarios & Cursos', icon: '📚' },
+          { id: 'reservations', label: 'Mis Clases & Listas', icon: '📅' },
+          { id: 'quests', label: 'Retos & Puntos', icon: '🏆' },
+          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
+          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'reception':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'attendance', label: 'Check-In QR', icon: '📋' },
           { id: 'reservations', label: 'Gestión de Aforos', icon: '📅' },
-          { id: 'payments', label: 'Cobro "A Cuenta"', icon: '💳' },
+          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
+          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'student':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Privacidad', icon: '👤' },
-          { id: 'reservations', label: 'Mis Reservas', icon: '📅' },
-          { id: 'attendance', label: 'Mi Asistencia & QR', icon: '📋' },
-          { id: 'payments', label: 'Mis Bonos & Pagos', icon: '💳' },
-          { id: 'quests', label: 'Retos Disponibles', icon: '🏆' },
+          { id: 'reservations', label: 'Mis Clases & Reservas', icon: '📅' },
+          { id: 'quests', label: 'Retos & Canjear Puntos', icon: '🏆' },
+          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
+          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'guest':
       default:

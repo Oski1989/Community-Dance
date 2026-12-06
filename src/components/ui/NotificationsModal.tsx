@@ -7,11 +7,16 @@ export interface NotificationItem {
   title: string;
   message: string;
   time: string;
-  type: 'reservation' | 'quest' | 'payment' | 'announcement' | 'toque';
+  type: 'reservation' | 'quest' | 'payment' | 'announcement' | 'toque' | 'link_request';
   read: boolean;
   fromUserId?: string;
   fromUserName?: string;
   emojiType?: 'fire' | 'clap';
+  requestId?: string;
+  schoolId?: string;
+  schoolName?: string;
+  teacherId?: string;
+  direction?: 'school_to_teacher' | 'teacher_to_school';
 }
 
 interface NotificationsModalProps {
@@ -20,6 +25,7 @@ interface NotificationsModalProps {
   notifications: NotificationItem[];
   onMarkAllAsRead: () => void;
   onReturnToque?: (n: NotificationItem) => void;
+  onRespondLinkRequest?: (n: NotificationItem, accept: boolean) => void;
 }
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
@@ -28,6 +34,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   notifications,
   onMarkAllAsRead,
   onReturnToque,
+  onRespondLinkRequest,
 }) => {
   if (!isOpen) return null;
 
@@ -36,6 +43,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       case 'reservation': return '📅';
       case 'quest': return '🏆';
       case 'payment': return '💶';
+      case 'link_request': return '🏛️';
       case 'toque': return emojiType === 'clap' ? '👏' : '🔥';
       case 'announcement': default: return '📢';
     }
@@ -96,6 +104,24 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                       >
                         <span>↩️ Devolver {n.emojiType === 'clap' ? '👏' : '🔥'}</span>
                       </button>
+                    )}
+                    {n.type === 'link_request' && n.schoolId && onRespondLinkRequest && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onRespondLinkRequest(n, true)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition"
+                        >
+                          ✅ Aceptar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRespondLinkRequest(n, false)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/30 text-rose-200 text-[11px] font-semibold transition"
+                        >
+                          ❌ Rechazar
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
