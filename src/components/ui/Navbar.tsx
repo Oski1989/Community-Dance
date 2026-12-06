@@ -20,6 +20,8 @@ interface NavbarProps {
   onMobileMenuToggle?: () => void;
   onBackupDownload?: () => void;
   siteName?: string;
+  theme?: 'dark' | 'light';
+  onToggleTheme?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -40,6 +42,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onMobileMenuToggle,
   onBackupDownload,
   siteName = 'COMUNY DANCE',
+  theme = 'dark',
+  onToggleTheme,
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
@@ -122,7 +126,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Horizontal Nav Links (Desktop & Tablet) */}
-        <nav className="hidden md:flex items-center gap-1.5 overflow-x-auto">
+        <nav className="hidden md:flex items-center gap-1 overflow-x-auto no-scrollbar max-w-2xl lg:max-w-none">
           {publicNavItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -152,7 +156,19 @@ export const Navbar: React.FC<NavbarProps> = ({
             📥 <span>Backup</span>
           </button>
         )}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          {/* Dark / Light Mode Toggle */}
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              title={theme === 'dark' ? 'Cambiar a Modo Claro ☀️' : 'Cambiar a Modo Oscuro 🌙'}
+              className="p-2 rounded-xl bg-gray-900 border border-gray-800 text-sm hover:border-purple-500/40 transition"
+            >
+              {theme === 'dark' ? '☀️' : '🌙'}
+            </button>
+          )}
           {isLoggedIn ? (
             <>
               <span className={`hidden xs:inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold border ${roleInfo.color}`}>

@@ -76,6 +76,7 @@ export default function HomePage() {
 
   // App Navigation & UI State
   const [activeTab, setActiveTab] = useState<string>('programs');
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [modalType, setModalType] = useState<string>('');
@@ -529,6 +530,25 @@ export default function HomePage() {
 
     initAuthAndData();
   }, []);
+
+  // Theme initialization & persistence (Dark "Noche SBK" vs Light "Estudio Día")
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = window.localStorage.getItem('comuny_theme');
+    if (saved === 'light' || saved === 'dark') {
+      setTheme(saved);
+      document.documentElement.setAttribute('data-theme', saved);
+    }
+  }, []);
+
+  const handleToggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('comuny_theme', next);
+      document.documentElement.setAttribute('data-theme', next);
+    }
+  };
 
   // Handler to verify cloud connection on demand
   const handleCheckCloudConnection = async () => {
@@ -1116,6 +1136,8 @@ export default function HomePage() {
         onMobileMenuToggle={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
         onBackupDownload={handleBackupDownload}
         siteName={siteConfig.siteName}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       {/* Cloud status modal only – no intrusive banner shown to users */}
@@ -1135,7 +1157,7 @@ export default function HomePage() {
         )}
 
         {/* Main Content Area */}
-        <main className="flex-1 p-4 sm:p-6 md:p-8 overflow-y-auto max-w-7xl mx-auto w-full">
+        <main className="flex-1 p-4 sm:p-6 md:p-8 pb-24 md:pb-12 overflow-y-auto max-w-7xl mx-auto w-full">
           {/* Toast Notification Alert */}
           {toastMessage && (
             <div className="mb-6 p-4 rounded-xl bg-purple-900/40 border border-purple-500/50 text-purple-200 text-sm flex items-center justify-between animate-fade-in shadow-glow-violet">
@@ -1876,10 +1898,41 @@ export default function HomePage() {
                       </button>
                     )}
                     <button onClick={() => setActiveTab('members_public')} className="btn-secondary text-xs py-2 px-4">
-                      Ver Integrantes de la Escuela
+                      Ver Integrantes
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* Quick Highlight Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('reservations')}
+                  className="glass-panel p-5 text-left hover:scale-[1.01] transition cursor-pointer space-y-2"
+                >
+                  <span className="text-2xl">📅</span>
+                  <h3 className="font-heading font-bold text-base text-white">Clases & Horarios</h3>
+                  <p className="text-xs text-gray-400">Consulta horarios activos, profesores asignados y reserva tu plaza.</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('socials')}
+                  className="glass-panel p-5 text-left hover:scale-[1.01] transition cursor-pointer space-y-2"
+                >
+                  <span className="text-2xl">🎉</span>
+                  <h3 className="font-heading font-bold text-base text-white">Eventos Sociales SBK</h3>
+                  <p className="text-xs text-gray-400">Descubre fiestas con flyer, mira quién asiste y confirma tu plaza.</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (currentUser ? setActiveTab('quests') : setIsAuthModalOpen(true))}
+                  className="glass-panel p-5 text-left hover:scale-[1.01] transition cursor-pointer space-y-2"
+                >
+                  <span className="text-2xl">🏆</span>
+                  <h3 className="font-heading font-bold text-base text-white">Retos & Puntos de Ritmo</h3>
+                  <p className="text-xs text-gray-400">Completa desafíos, suma puntos de ritmo y canjéalos por beneficios.</p>
+                </button>
               </div>
             </div>
           )}
@@ -2572,8 +2625,12 @@ export default function HomePage() {
                     <div key={post.id} className="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-2">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-purple-600 text-white font-bold flex items-center justify-center text-xs">
-                            {post.user.charAt(0)}
+                          <div className="w-8 h-8 rounded-full bg-purple-600 text-white font-bold flex items-center justify-center text-xs overflow-hidden shrink-0">
+                            {post.avatarUrl ? (
+                              <img src={post.avatarUrl} alt={post.user} className="w-full h-full object-cover" />
+                            ) : (
+                              post.user.charAt(0)
+                            )}
                           </div>
                           <span className="font-semibold text-white text-sm">{post.user}</span>
                           <span className="badge badge-purple">{post.role}</span>
@@ -3057,14 +3114,21 @@ export default function HomePage() {
                       <div key={soc.id} className="glass-panel p-6 flex flex-col justify-between hover:border-purple-500/40 transition space-y-3">
                         <div>
                           {soc.flyerUrl && (
-                            <div className="mb-3 rounded-xl overflow-hidden border border-purple-500/30 aspect-[16/10] bg-gray-900">
+                            <div className="relative mb-3 rounded-2xl overflow-hidden border border-purple-500/30 aspect-[16/10] bg-gray-900 shadow-lg">
                               <img src={soc.flyerUrl} alt={`Flyer ${soc.title}`} className="w-full h-full object-cover" />
+                              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                              <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
+                                <span className="badge badge-purple text-[11px]">{soc.badge}</span>
+                                <span className="badge badge-emerald text-[11px]">{soc.price}</span>
+                              </div>
                             </div>
                           )}
-                          <div className="flex items-center justify-between mb-3">
-                            <span className="badge badge-purple">{soc.badge}</span>
-                            <span className="badge badge-emerald">{soc.price}</span>
-                          </div>
+                          {!soc.flyerUrl && (
+                            <div className="flex items-center justify-between mb-3">
+                              <span className="badge badge-purple">{soc.badge}</span>
+                              <span className="badge badge-emerald">{soc.price}</span>
+                            </div>
+                          )}
                           <h3 className="font-heading font-bold text-xl text-white mb-1">{soc.title}</h3>
                           <p className="text-xs font-semibold text-purple-300 mb-1">🗓️ {soc.date}</p>
                           <p className="text-xs text-gray-400 mb-2">📍 {soc.location}</p>
@@ -4475,6 +4539,38 @@ export default function HomePage() {
           </form>
         </Modal>
       )}
+
+      {/* Mobile Native-Style Bottom Navigation Bar */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-gray-800 px-2 py-1.5 flex items-center justify-around">
+        {[
+          { id: 'programs', icon: '📚', label: 'Cursos' },
+          { id: 'reservations', icon: '📅', label: 'Clases' },
+          { id: 'socials', icon: '🎉', label: 'Sociales' },
+          { id: 'members_public', icon: '👥', label: 'Gente' },
+          { id: 'student_profile', icon: '👤', label: currentUser ? 'Perfil' : 'Entrar' },
+        ].map((item) => {
+          const isActive = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (item.id === 'student_profile' && !currentUser) {
+                  setIsAuthModalOpen(true);
+                } else {
+                  setActiveTab(item.id);
+                }
+              }}
+              className={`flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-semibold transition ${
+                isActive ? 'text-purple-400 bg-purple-500/15' : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <span className="text-base leading-none">{item.icon}</span>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }
