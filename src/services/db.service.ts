@@ -32,6 +32,7 @@ export interface SiteConfig {
   siteTagline: string;
   heroTitle: string;
   heroSubtitle: string;
+  logoUrl?: string;
   instagramUrl: string;
   facebookUrl: string;
   tiktokUrl: string;

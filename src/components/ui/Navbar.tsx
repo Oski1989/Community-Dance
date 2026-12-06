@@ -20,6 +20,7 @@ interface NavbarProps {
   onMobileMenuToggle?: () => void;
   onBackupDownload?: () => void;
   siteName?: string;
+  logoUrl?: string;
   theme?: 'dark' | 'light';
   onToggleTheme?: () => void;
 }
@@ -42,6 +43,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onMobileMenuToggle,
   onBackupDownload,
   siteName = 'COMUNY DANCE',
+  logoUrl = '',
   theme = 'dark',
   onToggleTheme,
 }) => {
@@ -105,8 +107,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onTabChange && onTabChange('about')}
             className="flex items-center gap-2 cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-purple-600 to-pink-500 flex items-center justify-center font-black text-white text-sm shadow-lg shadow-purple-500/30 group-hover:scale-105 transition transform">
-              CD
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-purple-600 to-pink-500 flex items-center justify-center font-black text-white text-sm shadow-lg shadow-purple-500/30 group-hover:scale-105 transition transform overflow-hidden">
+              {logoUrl ? (
+                <img src={logoUrl} alt={siteName} className="w-full h-full object-cover" />
+              ) : (
+                siteName.slice(0, 2).toUpperCase()
+              )}
             </div>
             <span className="font-heading font-extrabold text-xl tracking-tight text-white">
               {siteName}

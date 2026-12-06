@@ -57,18 +57,18 @@ export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children }
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-      <div className="glass-panel w-full max-w-lg p-6 relative bg-slate-900 border-purple-500/30 shadow-2xl">
-        <div className="flex items-center justify-between pb-4 border-b border-gray-800 mb-4">
-          <h3 className="font-heading font-bold text-lg text-white">{title}</h3>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+      <div className="glass-panel w-full max-w-lg max-h-[90vh] flex flex-col p-5 sm:p-6 relative bg-slate-900 border-purple-500/30 shadow-2xl">
+        <div className="flex items-center justify-between pb-3 border-b border-gray-800 mb-4 shrink-0">
+          <h3 className="font-heading font-bold text-base sm:text-lg text-white pr-2">{title}</h3>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-white transition text-xl font-bold w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/10"
+            className="text-gray-400 hover:text-white transition text-xl font-bold w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/10 shrink-0"
           >
             ×
           </button>
         </div>
-        <div>{children}</div>
+        <div className="overflow-y-auto flex-1 pr-1">{children}</div>
       </div>
     </div>
   );

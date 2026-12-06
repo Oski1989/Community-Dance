@@ -6,6 +6,7 @@ import { Sidebar } from '@/components/ui/Sidebar';
 import { StatCard, Modal } from '@/components/ui/StatCard';
 import { AuthModal } from '@/components/ui/AuthModal';
 import { NotificationsModal, NotificationItem } from '@/components/ui/NotificationsModal';
+import { PwaInstallBanner } from '@/components/ui/PwaInstallBanner';
 import { supabase } from '@/lib/supabase/client';
 import {
   dbService,
@@ -107,6 +108,7 @@ export default function HomePage() {
     heroTitle: 'Plataforma Integral de Gestión y Comunidad de Baile SBK',
     heroSubtitle:
       'Comuny Dance une a escuelas, profesores y bailarines de Salsa, Bachata y Kizomba con gestión de clases, eventos sociales, retos con Puntos de Ritmo y comunidad real.',
+    logoUrl: '',
     instagramUrl: '',
     facebookUrl: '',
     tiktokUrl: '',
@@ -116,6 +118,7 @@ export default function HomePage() {
   // Directory Filters State
   const [filterDiscipline, setFilterDiscipline] = useState<string>('all');
   const [filterLevel, setFilterLevel] = useState<string>('all');
+  const [filterSchoolId, setFilterSchoolId] = useState<string>('all');
   const [memberSearch, setMemberSearch] = useState<string>('');
   const [memberRoleFilter, setMemberRoleFilter] = useState<string>('all');
   const [onlyVisibleMembers, setOnlyVisibleMembers] = useState<boolean>(true);
@@ -196,8 +199,12 @@ export default function HomePage() {
 
   // 5. Session creation / editing & attendance expansion
   const [newSessionName, setNewSessionName] = useState('');
-  const [newSessionTime, setNewSessionTime] = useState('19:00 - 20:00');
+  const [newSessionDays, setNewSessionDays] = useState<string[]>(['Mar', 'Jue']);
+  const [newSessionStartTime, setNewSessionStartTime] = useState('19:30');
+  const [newSessionEndTime, setNewSessionEndTime] = useState('20:30');
+  const [newSessionTime, setNewSessionTime] = useState('Mar, Jue · 19:30 - 20:30');
   const [newSessionCapacity, setNewSessionCapacity] = useState(20);
+  const [newSessionSchoolId, setNewSessionSchoolId] = useState('');
   const [newSessionTeacher1, setNewSessionTeacher1] = useState('');
   const [newSessionTeacher2, setNewSessionTeacher2] = useState('');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -247,13 +254,13 @@ export default function HomePage() {
         img.src = e.target?.result as string;
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 300;
-          const scaleSize = MAX_WIDTH / img.width;
-          canvas.width = MAX_WIDTH;
-          canvas.height = img.height * scaleSize;
+          const MAX_WIDTH = 720;
+          const scaleSize = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
+          canvas.width = Math.round(img.width * scaleSize);
+          canvas.height = Math.round(img.height * scaleSize);
           const ctx = canvas.getContext('2d');
           ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.8));
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
         };
         img.onerror = () => resolve(reader.result as string);
       };
@@ -842,18 +849,29 @@ export default function HomePage() {
     }
   };
 
+  const formatDanceRole = (role?: string) => {
+    if (role === 'leader') return 'Leader';
+    if (role === 'follower') return 'Follower';
+    return 'Ambos';
+  };
+
   // Create or Update Session in Database
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth() || !newSessionName.trim()) return;
     setErrorMessage('');
 
+    const daysText = newSessionDays.length > 0 ? newSessionDays.join(', ') : 'Todos los días';
+    const formattedTime = `${daysText} · ${newSessionStartTime} - ${newSessionEndTime}`;
+    const targetSchoolId = newSessionSchoolId || myOwnedSchool?.id || '';
+    const targetSchoolName = schools.find((s) => s.id === targetSchoolId)?.name || myOwnedSchool?.name || '';
+
     try {
       const { teacherIds, teacherNames } = resolveTeachers(newSessionTeacher1, newSessionTeacher2);
       if (editingSessionId) {
         await dbService.updateSession(editingSessionId, {
           name: newSessionName,
-          time: newSessionTime,
+          time: formattedTime,
           capacity: Number(newSessionCapacity) || 20,
           teacherIds,
           teacherNames,
@@ -864,12 +882,12 @@ export default function HomePage() {
       } else {
         const created = await dbService.createSession({
           name: newSessionName,
-          time: newSessionTime,
+          time: formattedTime,
           capacity: Number(newSessionCapacity) || 20,
           teacherIds,
           teacherNames,
-          schoolId: myOwnedSchool?.id || '',
-          schoolName: myOwnedSchool?.name || '',
+          schoolId: targetSchoolId,
+          schoolName: targetSchoolName,
           creatorId: currentUser?.id || '',
           creatorRole: currentUser?.role || 'student',
         });
@@ -880,6 +898,7 @@ export default function HomePage() {
       setNewSessionName('');
       setNewSessionTeacher1('');
       setNewSessionTeacher2('');
+      setNewSessionSchoolId('');
       setEditingSessionId(null);
       setIsModalOpen(false);
     } catch (err: any) {
@@ -1110,7 +1129,8 @@ export default function HomePage() {
   const occupancyRate = totalSessionsCapacity > 0 ? Math.round((totalSessionsConfirmed / totalSessionsCapacity) * 100) : 0;
 
   return (
-    <div className="min-h-screen bg-[#090D16] text-gray-100 flex flex-col font-sans">
+    <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] flex flex-col font-sans">
+      <PwaInstallBanner siteName={siteConfig.siteName} />
       <Navbar
         isLoggedIn={!!currentUser}
         currentRole={currentUser?.role || 'guest'}
@@ -1136,6 +1156,7 @@ export default function HomePage() {
         onMobileMenuToggle={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
         onBackupDownload={handleBackupDownload}
         siteName={siteConfig.siteName}
+        logoUrl={siteConfig.logoUrl}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       />
@@ -1519,6 +1540,44 @@ export default function HomePage() {
                     value={siteConfig.heroSubtitle}
                     onChange={(e) => setSiteConfig({ ...siteConfig, heroSubtitle: e.target.value })}
                     className="form-input text-xs h-20 resize-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-300 mb-1">🖼️ Logo e Icono de la WebApp</label>
+                  <div className="flex flex-wrap items-center gap-3 mb-2">
+                    {siteConfig.logoUrl && (
+                      <img src={siteConfig.logoUrl} alt="Logo" className="w-10 h-10 rounded-xl object-cover border border-purple-500/40" />
+                    )}
+                    <label className="cursor-pointer py-1.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold transition">
+                      📸 Subir Logo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            const url = await uploadAvatarFile(file);
+                            if (url) {
+                              setSiteConfig({ ...siteConfig, logoUrl: url });
+                              setToastMessage('✅ Logo listo. Pulsa "Guardar Configuración Web".');
+                            }
+                          }
+                        }}
+                      />
+                    </label>
+                    {siteConfig.logoUrl && (
+                      <button type="button" onClick={() => setSiteConfig({ ...siteConfig, logoUrl: '' })} className="text-xs text-rose-400">
+                        Quitar logo
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="url"
+                    placeholder="O pega URL directa del logo (PNG/SVG)"
+                    value={siteConfig.logoUrl || ''}
+                    onChange={(e) => setSiteConfig({ ...siteConfig, logoUrl: e.target.value })}
+                    className="form-input text-xs"
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -2100,9 +2159,25 @@ export default function HomePage() {
                 </div>
               ) : (
                 <div className="glass-panel p-6 space-y-4">
-                  <h2 className="font-heading font-bold text-lg text-white">Listado de Sesiones Activas</h2>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <h2 className="font-heading font-bold text-lg text-white">Listado de Sesiones Activas</h2>
+                    {schools.length > 0 && (
+                      <select
+                        value={filterSchoolId}
+                        onChange={(e) => setFilterSchoolId(e.target.value)}
+                        className="form-input text-xs sm:w-56 py-1.5"
+                      >
+                        <option value="all">Todas las Escuelas</option>
+                        {schools.map((sch) => (
+                          <option key={sch.id} value={sch.id}>{sch.name}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                   <div className="space-y-4">
-                    {sessions.map((sess) => {
+                    {sessions
+                      .filter((s) => filterSchoolId === 'all' || s.schoolId === filterSchoolId)
+                      .map((sess) => {
                       const isExpanded = expandedSessionId === sess.id;
                       const canPassAttendance =
                         currentUser &&
@@ -2943,8 +3018,8 @@ export default function HomePage() {
                           <h3 className="font-heading font-bold text-lg text-white mb-0.5">{m.name}</h3>
                           <div className="flex items-center gap-2 mb-2">
                             <span className="text-xs text-purple-300 font-semibold">💃 {m.discipline}</span>
-                            <span className="text-[10px] bg-white/5 border border-white/10 px-2 py-0.5 rounded-md text-gray-300">
-                              {m.danceRole || 'Ambos'}
+                              <span className="text-[10px] bg-white/5 border border-white/10 px-2 py-0.5 rounded-md text-gray-300">
+                              {formatDanceRole(m.danceRole)}
                             </span>
                           </div>
 
@@ -3114,9 +3189,9 @@ export default function HomePage() {
                       <div key={soc.id} className="glass-panel p-6 flex flex-col justify-between hover:border-purple-500/40 transition space-y-3">
                         <div>
                           {soc.flyerUrl && (
-                            <div className="relative mb-3 rounded-2xl overflow-hidden border border-purple-500/30 aspect-[16/10] bg-gray-900 shadow-lg">
+                            <div className="relative mb-3 rounded-2xl overflow-hidden border border-purple-500/30 aspect-[9/16] max-h-[420px] w-full bg-gray-900 shadow-lg">
                               <img src={soc.flyerUrl} alt={`Flyer ${soc.title}`} className="w-full h-full object-cover" />
-                              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent" />
                               <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
                                 <span className="badge badge-purple text-[11px]">{soc.badge}</span>
                                 <span className="badge badge-emerald text-[11px]">{soc.price}</span>
@@ -3716,20 +3791,57 @@ export default function HomePage() {
                 required
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-300 mb-1.5">Días de la Semana</label>
+              <div className="flex flex-wrap gap-1.5">
+                {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => {
+                  const active = newSessionDays.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() =>
+                        setNewSessionDays((prev) =>
+                          prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                        active
+                          ? 'bg-purple-600 text-white border-purple-400'
+                          : 'bg-gray-900 text-gray-400 border-gray-800 hover:text-white'
+                      }`}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">Horario</label>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Hora Inicio</label>
                 <input
-                  type="text"
-                  value={newSessionTime}
-                  onChange={(e) => setNewSessionTime(e.target.value)}
-                  placeholder="Ej: Martes 19:30 - 20:30"
+                  type="time"
+                  value={newSessionStartTime}
+                  onChange={(e) => setNewSessionStartTime(e.target.value)}
                   className="form-input text-xs"
                   required
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">Aforo Máximo (Plazas)</label>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Hora Fin</label>
+                <input
+                  type="time"
+                  value={newSessionEndTime}
+                  onChange={(e) => setNewSessionEndTime(e.target.value)}
+                  className="form-input text-xs"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Aforo (Plazas)</label>
                 <input
                   type="number"
                   value={newSessionCapacity}
@@ -3740,6 +3852,22 @@ export default function HomePage() {
                 />
               </div>
             </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-300 mb-1">Escuela (Opcional)</label>
+              <select
+                value={newSessionSchoolId || myOwnedSchool?.id || ''}
+                onChange={(e) => setNewSessionSchoolId(e.target.value)}
+                className="form-input text-xs"
+                disabled={currentUser?.role === 'owner' && Boolean(myOwnedSchool)}
+              >
+                <option value="">-- Clase Independiente / General --</option>
+                {schools.map((sch) => (
+                  <option key={sch.id} value={sch.id}>{sch.name}</option>
+                ))}
+              </select>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-gray-300 mb-1">Profesor 1</label>
@@ -3749,9 +3877,14 @@ export default function HomePage() {
                   className="form-input text-xs"
                 >
                   <option value="">-- Seleccionar Profesor --</option>
-                  {members.filter((m) => m.role === 'teacher').map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
+                  {(() => {
+                    const sch = schools.find((s) => s.id === (newSessionSchoolId || myOwnedSchool?.id));
+                    const teachers = members.filter((m) => m.role === 'teacher');
+                    const prioritized = sch && sch.linkedTeacherIds.length > 0
+                      ? teachers.filter((t) => sch.linkedTeacherIds.includes(t.id))
+                      : teachers;
+                    return prioritized.map((t) => <option key={t.id} value={t.id}>{t.name}</option>);
+                  })()}
                 </select>
               </div>
               <div>
@@ -3762,9 +3895,14 @@ export default function HomePage() {
                   className="form-input text-xs"
                 >
                   <option value="">-- Ninguno --</option>
-                  {members.filter((m) => m.role === 'teacher').map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
+                  {(() => {
+                    const sch = schools.find((s) => s.id === (newSessionSchoolId || myOwnedSchool?.id));
+                    const teachers = members.filter((m) => m.role === 'teacher');
+                    const prioritized = sch && sch.linkedTeacherIds.length > 0
+                      ? teachers.filter((t) => sch.linkedTeacherIds.includes(t.id))
+                      : teachers;
+                    return prioritized.map((t) => <option key={t.id} value={t.id}>{t.name}</option>);
+                  })()}
                 </select>
               </div>
             </div>

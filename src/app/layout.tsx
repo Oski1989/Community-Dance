@@ -2,14 +2,14 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Comuny Dance — Plataforma Global y Comunidad de Baile',
+  title: 'Conexión Dance — Plataforma Global y Comunidad de Baile',
   description: 'Plataforma integral para bailarines, profesores, escuelas y eventos de baile: gestión de clases, reservas, retos y comunidad social.',
   keywords: ['baile', 'comunidad de baile', 'escuela de baile', 'academias', 'salsa', 'bachata', 'kizomba', 'reservas', 'aforos', 'social dance'],
-  manifest: '/manifest.json',
+  manifest: '/api/manifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Comuny Dance',
+    title: 'Conexión Dance',
   },
 };
 

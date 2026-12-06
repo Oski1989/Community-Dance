@@ -83,6 +83,21 @@ html[data-theme="light"] .bg-gray-950 {
   background-color: #E2E8F0 !important;
 }
 
+html[data-theme="light"] .bg-purple-950\/20,
+html[data-theme="light"] .bg-purple-950\/30,
+html[data-theme="light"] .bg-purple-950\/40,
+html[data-theme="light"] .bg-purple-900\/40,
+html[data-theme="light"] .bg-purple-900\/20,
+html[data-theme="light"] .from-purple-900\/40,
+html[data-theme="light"] .from-purple-900\/90 {
+  background-color: #F3E8FF !important;
+  background-image: linear-gradient(135deg, #F3E8FF 0%, #EEF2FF 55%, #FFFFFF 100%) !important;
+}
+
+html[data-theme="light"] .bg-white\/5 {
+  background-color: rgba(15, 23, 42, 0.05) !important;
+}
+
 html[data-theme="light"] .text-white {
   color: #0F172A !important;
 }
@@ -101,7 +116,39 @@ html[data-theme="light"] .text-gray-300 {
 
 html[data-theme="light"] .text-gray-400,
 html[data-theme="light"] .text-gray-500 {
-  color: #64748B !important;
+  color: #475569 !important;
+}
+
+html[data-theme="light"] .text-purple-200,
+html[data-theme="light"] .text-purple-300,
+html[data-theme="light"] .text-purple-400 {
+  color: #6D28D9 !important;
+}
+
+html[data-theme="light"] .text-cyan-300 {
+  color: #0E7490 !important;
+}
+
+html[data-theme="light"] .text-pink-300 {
+  color: #BE185D !important;
+}
+
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-400 {
+  color: #B45309 !important;
+}
+
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-400 {
+  color: #047857 !important;
+}
+
+html[data-theme="light"] .text-orange-300 {
+  color: #C2410C !important;
+}
+
+html[data-theme="light"] .text-rose-300 {
+  color: #BE123C !important;
 }
 
 html[data-theme="light"] .border-gray-800,
