@@ -21,6 +21,8 @@ interface ProfileMeta {
   socialVisibility?: 'public' | 'match_only';
   matchedUserIds?: string[];
   ritmoPoints?: number;
+  rankingPoints?: number;
+  danceLevel?: 'Iniciación' | 'Intermedio' | 'Avanzado' | 'Master';
   plan?: 'free' | 'pro';
 }
 
@@ -97,6 +99,8 @@ export async function GET() {
         socialVisibility: meta.socialVisibility || 'public',
         matchedUserIds: Array.isArray(meta.matchedUserIds) ? meta.matchedUserIds : [],
         ritmoPoints: meta.ritmoPoints || 0,
+        rankingPoints: meta.rankingPoints || 0,
+        danceLevel: meta.danceLevel || 'Iniciación',
         plan: meta.plan || 'free',
       };
     });
@@ -267,6 +271,8 @@ export async function PATCH(request: Request) {
       ...(updates.socialVisibility !== undefined ? { socialVisibility: updates.socialVisibility } : {}),
       ...(updates.matchedUserIds !== undefined ? { matchedUserIds: updates.matchedUserIds } : {}),
       ...(updates.ritmoPoints !== undefined ? { ritmoPoints: updates.ritmoPoints } : {}),
+      ...(updates.rankingPoints !== undefined ? { rankingPoints: updates.rankingPoints } : {}),
+      ...(updates.danceLevel !== undefined ? { danceLevel: updates.danceLevel } : {}),
       ...(updates.plan !== undefined ? { plan: updates.plan } : {}),
       ...(updates.password !== undefined && updates.password.trim() !== '' ? { password: updates.password } : {}),
     };

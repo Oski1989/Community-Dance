@@ -49,6 +49,8 @@ export default function HomePage() {
     socialVisibility?: 'public' | 'match_only';
     matchedUserIds?: string[];
     ritmoPoints?: number;
+    rankingPoints?: number;
+    danceLevel?: 'Iniciación' | 'Intermedio' | 'Avanzado' | 'Master';
     avatar?: string;
     avatarUrl?: string;
   } | null>(null);
@@ -80,6 +82,10 @@ export default function HomePage() {
   const [academicsSubTab, setAcademicsSubTab] = useState<'classes' | 'courses'>('classes');
   const [communitySubTab, setCommunitySubTab] = useState<'feed' | 'members' | 'birthdays' | 'rankings'>('feed');
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
+  const [qrDoorModal, setQrDoorModal] = useState<{ title: string; code: string } | null>(null);
+  const [isCheckinModalOpen, setIsCheckinModalOpen] = useState<boolean>(false);
+  const [checkinCodeInput, setCheckinCodeInput] = useState<string>('');
+  const [viewingProgram, setViewingProgram] = useState<ProgramItem | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
 
@@ -235,6 +241,9 @@ export default function HomePage() {
 
   // 6. Social Event creation / editing + Flyer & Attendees
   const [newEventTitle, setNewEventTitle] = useState('');
+  const [newEventDay, setNewEventDay] = useState(() => new Date().toISOString().split('T')[0]);
+  const [newEventStartTime, setNewEventStartTime] = useState('23:00');
+  const [newEventEndTime, setNewEventEndTime] = useState('03:00');
   const [newEventDate, setNewEventDate] = useState('Este Viernes, 23:00 - 03:00');
   const [newEventLocation, setNewEventLocation] = useState('Sala Social Comuny Dance');
   const [newEventPrice, setNewEventPrice] = useState('10 € (Incluye consumición)');
@@ -523,6 +532,8 @@ export default function HomePage() {
               socialVisibility: matched.socialVisibility || 'public',
               matchedUserIds: matched.matchedUserIds || [],
               ritmoPoints: matched.ritmoPoints || 0,
+              rankingPoints: matched.rankingPoints || 0,
+              danceLevel: matched.danceLevel || 'Iniciación',
               avatar: matched.avatar || '💃',
               avatarUrl: matched.avatarUrl || '',
             });
@@ -674,6 +685,8 @@ export default function HomePage() {
           socialVisibility: matched.socialVisibility || 'public',
           matchedUserIds: matched.matchedUserIds || [],
           ritmoPoints: matched.ritmoPoints || 0,
+          rankingPoints: matched.rankingPoints || 0,
+          danceLevel: matched.danceLevel || 'Iniciación',
           avatar: matched.avatar || '💃',
           avatarUrl: matched.avatarUrl || '',
         });
@@ -1002,16 +1015,59 @@ export default function HomePage() {
   };
 
   // Create or Update Social Event in Database
+  // Auto-detect ?checkin=CODE from door QR scan
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('checkin');
+    if (code) {
+      setCheckinCodeInput(code.toUpperCase());
+      setIsCheckinModalOpen(true);
+    }
+  }, []);
+
+  const handleQrCheckIn = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!requireAuth() || !currentUser?.id || !checkinCodeInput.trim()) return;
+    try {
+      const res = await dbService.qrCheckIn({
+        code: checkinCodeInput.trim(),
+        userId: currentUser.id,
+        userName: currentUser.name,
+        danceRole: currentUser.danceRole,
+      });
+      setCurrentUser((prev) => (prev ? { ...prev, rankingPoints: res.totalRankingPoints } : prev));
+      setMembers((prev) =>
+        prev.map((m) => (m.id === currentUser.id ? { ...m, rankingPoints: res.totalRankingPoints } : m))
+      );
+      const [refSess, refEv] = await Promise.all([dbService.getSessions(), dbService.getSocialEvents()]);
+      setSessions(refSess);
+      setSocialEvents(refEv);
+      setIsCheckinModalOpen(false);
+      setCheckinCodeInput('');
+      const questNote = res.completedQuests?.length ? ` · 🏆 Reto completado: ${res.completedQuests.join(', ')}` : '';
+      setToastMessage(
+        `✅ Entrada confirmada en "${res.title}"${res.pointsAdded > 0 ? ` (+${res.pointsAdded} Puntos de Ranking)` : ''}${questNote}`
+      );
+    } catch (err: any) {
+      setToastMessage(`❌ ${err.message}`);
+    }
+  };
+
   const handleCreateSocialEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth() || !newEventTitle.trim()) return;
     setErrorMessage('');
 
+    const formattedEventDate = newEventDay
+      ? `${newEventDay} · ${newEventStartTime} - ${newEventEndTime}`
+      : newEventDate;
+
     try {
       if (editingSocialEventId) {
         await dbService.updateSocialEvent(editingSocialEventId, {
           title: newEventTitle,
-          date: newEventDate,
+          date: formattedEventDate,
           location: newEventLocation,
           price: newEventPrice,
           description: newEventDescription,
@@ -1020,7 +1076,7 @@ export default function HomePage() {
         setSocialEvents((prev) =>
           prev.map((ev) =>
             ev.id === editingSocialEventId
-              ? { ...ev, title: newEventTitle, date: newEventDate, location: newEventLocation, price: newEventPrice, description: newEventDescription, flyerUrl: newEventFlyerUrl }
+              ? { ...ev, title: newEventTitle, date: formattedEventDate, location: newEventLocation, price: newEventPrice, description: newEventDescription, flyerUrl: newEventFlyerUrl }
               : ev
           )
         );
@@ -1028,7 +1084,7 @@ export default function HomePage() {
       } else {
         const created = await dbService.createSocialEvent({
           title: newEventTitle,
-          date: newEventDate,
+          date: formattedEventDate,
           location: newEventLocation,
           price: newEventPrice,
           description: newEventDescription,
@@ -1484,7 +1540,15 @@ export default function HomePage() {
                       </strong>
                     </div>
                     <div className="flex justify-between text-gray-400">
-                      <span>Puntos de Ritmo:</span>
+                      <span>Nivel Técnico:</span>
+                      <strong className="text-cyan-300">🎓 {currentUser?.danceLevel || 'Iniciación'}</strong>
+                    </div>
+                    <div className="flex justify-between text-gray-400">
+                      <span>Puntos de Ranking:</span>
+                      <strong className="text-purple-300">🏅 {currentUser?.rankingPoints || 0} pts</strong>
+                    </div>
+                    <div className="flex justify-between text-gray-400">
+                      <span>Puntos de Ritmo (Canjes):</span>
                       <strong className="text-amber-400">⚡ {currentUser?.ritmoPoints || 0} pts</strong>
                     </div>
                     <div className="flex justify-between text-gray-400">
@@ -2020,6 +2084,41 @@ export default function HomePage() {
                   <p className="text-xs text-gray-400">Completa desafíos, suma puntos de ritmo y canjéalos por beneficios.</p>
                 </button>
               </div>
+
+              {/* Visible Top 3 Ranking Podium on Home */}
+              <div className="glass-panel p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-heading font-bold text-lg text-white">🏅 Podio Top del Mes (Asistencia & Actividad)</h2>
+                    <p className="text-xs text-gray-400">Asiste a clases y eventos con el QR de entrada para sumar Puntos de Ranking.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => (currentUser ? navigateTo('rankings') : setIsAuthModalOpen(true))}
+                    className="btn-secondary text-xs py-1.5 px-3"
+                  >
+                    🏅 Ver Ranking Completo
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {[...members]
+                    .filter((m) => m.isPublic)
+                    .sort((a, b) => (b.rankingPoints || 0) - (a.rankingPoints || 0))
+                    .slice(0, 3)
+                    .map((m, idx) => (
+                      <div key={m.id} className="p-3.5 rounded-xl bg-gray-900 border border-purple-500/20 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-xl">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}</span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-white truncate">{m.name}</p>
+                            <p className="text-[10px] text-cyan-300">🎓 {m.danceLevel || 'Iniciación'}</p>
+                          </div>
+                        </div>
+                        <span className="badge badge-purple text-[11px] shrink-0">🏅 {m.rankingPoints || 0} pts</span>
+                      </div>
+                    ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -2117,31 +2216,40 @@ export default function HomePage() {
 
                       <div className="pt-4 mt-4 border-t border-gray-800 flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs text-amber-400 font-semibold">+{prog.xpPoints} Pts XP</span>
-                        {canEditProgram(prog) && (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              onClick={() => handleOpenProgramEditor(prog)}
-                              className="btn-secondary text-xs py-1 px-2.5"
-                            >
-                              ✏️ Editar
-                            </button>
-                            <button
-                              onClick={async () => {
-                                if (!confirm(`¿Eliminar el curso "${prog.name}"?`)) return;
-                                try {
-                                  await dbService.deleteProgram(prog.id);
-                                  setPrograms((prev) => prev.filter((p) => p.id !== prog.id));
-                                  setToastMessage(`🗑️ Curso "${prog.name}" eliminado.`);
-                                } catch (err: any) {
-                                  setToastMessage(`❌ ${err.message}`);
-                                }
-                              }}
-                              className="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold transition"
-                            >
-                              🗑️
-                            </button>
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewingProgram(prog)}
+                            className="btn-primary text-xs py-1 px-2.5"
+                          >
+                            📖 Ver Temario
+                          </button>
+                          {canEditProgram(prog) && (
+                            <>
+                              <button
+                                onClick={() => handleOpenProgramEditor(prog)}
+                                className="btn-secondary text-xs py-1 px-2.5"
+                              >
+                                ✏️ Editar
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  if (!confirm(`¿Eliminar el curso "${prog.name}"?`)) return;
+                                  try {
+                                    await dbService.deleteProgram(prog.id);
+                                    setPrograms((prev) => prev.filter((p) => p.id !== prog.id));
+                                    setToastMessage(`🗑️ Curso "${prog.name}" eliminado.`);
+                                  } catch (err: any) {
+                                    setToastMessage(`❌ ${err.message}`);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold transition"
+                              >
+                                🗑️
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -2174,20 +2282,36 @@ export default function HomePage() {
             <div className="space-y-8 animate-fade-in">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
-                  <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Gestión de Reservas & Control de Aforos</h1>
-                  <p className="text-gray-400 text-sm mt-1">Control de asistencia por plaza y lista de espera atómica en Supabase.</p>
+                  <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Clases & Horarios</h1>
+                  <p className="text-gray-400 text-sm mt-1">Inscríbete y registra tu entrada con el QR de clase para sumar Puntos de Ranking.</p>
                 </div>
-                {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'owner' || currentUser.role === 'reception' || currentUser.role === 'superadmin') && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={() => {
-                      setModalType('session');
-                      setIsModalOpen(true);
-                    }}
-                    className="btn-primary text-xs"
+                    type="button"
+                    onClick={() => (currentUser ? setIsCheckinModalOpen(true) : setIsAuthModalOpen(true))}
+                    className="btn-secondary text-xs"
                   >
-                    + Programar Nueva Clase
+                    📲 Fichar Entrada QR
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => (currentUser ? navigateTo('rankings') : setIsAuthModalOpen(true))}
+                    className="btn-secondary text-xs"
+                  >
+                    🏅 Ver Ranking
+                  </button>
+                  {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'owner' || currentUser.role === 'reception' || currentUser.role === 'superadmin') && (
+                    <button
+                      onClick={() => {
+                        setModalType('session');
+                        setIsModalOpen(true);
+                      }}
+                      className="btn-primary text-xs"
+                    >
+                      + Programar Nueva Clase
+                    </button>
+                  )}
+                </div>
               </div>
 
               {sessions.length === 0 ? (
@@ -2275,13 +2399,27 @@ export default function HomePage() {
                               )}
 
                               {canPassAttendance && (
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedSessionId(isExpanded ? null : sess.id)}
-                                  className="btn-secondary text-xs py-1 px-2.5"
-                                >
-                                  📋 Lista ({enrolled.length})
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setQrDoorModal({
+                                        title: `QR Entrada: ${sess.name}`,
+                                        code: sess.checkinCode || `CL-${sess.id.slice(0, 6).toUpperCase()}`,
+                                      })
+                                    }
+                                    className="btn-secondary text-xs py-1 px-2.5"
+                                  >
+                                    📱 QR Puerta
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedSessionId(isExpanded ? null : sess.id)}
+                                    className="btn-secondary text-xs py-1 px-2.5"
+                                  >
+                                    📋 Lista ({enrolled.length})
+                                  </button>
+                                </>
                               )}
 
                               {canEditSession(sess) && (
@@ -2361,7 +2499,7 @@ export default function HomePage() {
                                                   : s
                                               )
                                             );
-                                            setToastMessage(`✅ ${stu.name} marcado como PRESENTE.`);
+                                            setToastMessage(`✅ ${stu.name} marcado como PRESENTE (+15 Puntos de Ranking).`);
                                           }}
                                           className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
                                             stu.attendance === 'present'
@@ -2397,6 +2535,30 @@ export default function HomePage() {
                                         >
                                           ❌ Falta
                                         </button>
+                                        {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'superadmin') && (
+                                          <select
+                                            value={members.find((m) => m.id === stu.userId)?.danceLevel || 'Iniciación'}
+                                            onChange={async (e) => {
+                                              const lvl = e.target.value as any;
+                                              await dbService.setStudentDanceLevel({
+                                                studentUserId: stu.userId,
+                                                danceLevel: lvl,
+                                                teacherName: currentUser.name,
+                                              });
+                                              setMembers((prev) =>
+                                                prev.map((m) => (m.id === stu.userId ? { ...m, danceLevel: lvl } : m))
+                                              );
+                                              setToastMessage(`🎓 Nivel de ${stu.name} actualizado a ${lvl}.`);
+                                            }}
+                                            title="Subir / cambiar nivel técnico del alumno"
+                                            className="form-input text-[10px] py-1 px-1.5 w-24"
+                                          >
+                                            <option value="Iniciación">Iniciación</option>
+                                            <option value="Intermedio">Intermedio</option>
+                                            <option value="Avanzado">Avanzado</option>
+                                            <option value="Master">Master</option>
+                                          </select>
+                                        )}
                                       </div>
                                     </div>
                                   ))}
@@ -2429,12 +2591,12 @@ export default function HomePage() {
                 <button
                   onClick={() => {
                     if (requireAuth()) {
-                      setToastMessage('✅ Check-In COMPLETADO y guardado en la base de datos.');
+                      setIsCheckinModalOpen(true);
                     }
                   }}
                   className="btn-primary text-xs"
                 >
-                  Simular Escaneo de QR
+                  📲 Fichar Entrada con Código QR
                 </button>
               </div>
             </div>
@@ -3119,10 +3281,16 @@ export default function HomePage() {
                             </span>
                           </div>
                           <h3 className="font-heading font-bold text-lg text-white mb-0.5">{m.name}</h3>
-                          <div className="flex items-center gap-2 mb-2">
+                          <div className="flex items-center gap-1.5 flex-wrap mb-2">
                             <span className="text-xs text-purple-300 font-semibold">💃 {m.discipline}</span>
-                              <span className="text-[10px] bg-white/5 border border-white/10 px-2 py-0.5 rounded-md text-gray-300">
+                            <span className="text-[10px] bg-white/5 border border-white/10 px-2 py-0.5 rounded-md text-gray-300">
                               {formatDanceRole(m.danceRole)}
+                            </span>
+                            <span className="text-[10px] bg-purple-500/15 border border-purple-500/30 px-2 py-0.5 rounded-md text-purple-300 font-semibold">
+                              🎓 {m.danceLevel || 'Iniciación'}
+                            </span>
+                            <span className="text-[10px] bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-md text-amber-300 font-semibold">
+                              🏅 {m.rankingPoints || 0} pts
                             </span>
                           </div>
 
@@ -3247,17 +3415,28 @@ export default function HomePage() {
                   <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Eventos Sociales & Fiestas SBK</h1>
                   <p className="text-gray-400 text-sm mt-1">Noches de baile social, talleres especiales y sesiones de práctica.</p>
                 </div>
-                {currentUser && (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'superadmin') && (
-                  <button
-                    onClick={() => {
-                      setModalType('social_event');
-                      setIsModalOpen(true);
-                    }}
-                    className="btn-primary text-xs"
-                  >
-                    + Programar Nuevo Social
-                  </button>
-                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {currentUser && (
+                    <button
+                      type="button"
+                      onClick={() => setIsCheckinModalOpen(true)}
+                      className="btn-secondary text-xs border-emerald-500/40 text-emerald-300"
+                    >
+                      📲 Fichar QR
+                    </button>
+                  )}
+                  {currentUser && (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'superadmin') && (
+                    <button
+                      onClick={() => {
+                        setModalType('social_event');
+                        setIsModalOpen(true);
+                      }}
+                      className="btn-primary text-xs"
+                    >
+                      + Programar Nuevo Social
+                    </button>
+                  )}
+                </div>
               </div>
 
               {socialEvents.length === 0 ? (
@@ -3372,10 +3551,34 @@ export default function HomePage() {
                               <>
                                 <button
                                   type="button"
+                                  onClick={() =>
+                                    setQrDoorModal({
+                                      title: `QR Puerta: ${soc.title} (${soc.date})`,
+                                      code: soc.checkinCode || `EV-${soc.id.slice(0, 6).toUpperCase()}`,
+                                    })
+                                  }
+                                  className="btn-secondary text-xs py-1 px-2 border-emerald-500/40 text-emerald-300"
+                                  title="Mostrar QR de entrada en puerta"
+                                >
+                                  📱 QR Puerta
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => {
                                     setEditingSocialEventId(soc.id);
                                     setNewEventTitle(soc.title);
                                     setNewEventDate(soc.date);
+                                    if (soc.date.includes(' · ')) {
+                                      const [dayPart, timePart] = soc.date.split(' · ');
+                                      if (/^\d{4}-\d{2}-\d{2}$/.test(dayPart.trim())) {
+                                        setNewEventDay(dayPart.trim());
+                                      }
+                                      if (timePart && timePart.includes(' - ')) {
+                                        const [sT, eT] = timePart.split(' - ');
+                                        if (sT) setNewEventStartTime(sT.trim());
+                                        if (eT) setNewEventEndTime(eT.trim());
+                                      }
+                                    }
                                     setNewEventLocation(soc.location);
                                     setNewEventPrice(soc.price);
                                     setNewEventDescription(soc.description);
@@ -3435,12 +3638,35 @@ export default function HomePage() {
             <div className="space-y-8 animate-fade-in">
               <div>
                 <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">🏅 Rankings de la Comunidad</h1>
-                <p className="text-gray-400 text-sm mt-1">Top bailarines por Puntos de Ritmo y Toques recibidos (solo miembros visibles).</p>
+                <p className="text-gray-400 text-sm mt-1">Clasificación por Asistencia QR (Ranking), Puntos de Ritmo y Toques recibidos.</p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="glass-panel p-6 space-y-3 border border-amber-500/30">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-heading font-bold text-lg text-amber-300">🏅 Ranking de Asistencia & QR</h2>
+                    <span className="text-[10px] text-emerald-300 font-semibold">Clases & Sociales</span>
+                  </div>
+                  {[...members]
+                    .filter((m) => m.isPublic)
+                    .sort((a, b) => (b.rankingPoints || 0) - (a.rankingPoints || 0))
+                    .slice(0, 10)
+                    .map((m, idx) => (
+                      <div key={m.id} className="p-3 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="font-black text-amber-400 w-5 shrink-0">#{idx + 1}</span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate">{m.name}</p>
+                            <p className="text-[10px] text-purple-300">🎓 {m.danceLevel || 'Iniciación'}</p>
+                          </div>
+                        </div>
+                        <span className="badge badge-amber shrink-0">🏅 {m.rankingPoints || 0} pts</span>
+                      </div>
+                    ))}
+                </div>
+
                 <div className="glass-panel p-6 space-y-3">
-                  <h2 className="font-heading font-bold text-lg text-amber-300">⚡ Top Puntos de Ritmo</h2>
+                  <h2 className="font-heading font-bold text-lg text-purple-300">⚡ Top Puntos de Ritmo</h2>
                   {[...members]
                     .filter((m) => m.isPublic)
                     .sort((a, b) => (b.ritmoPoints || 0) - (a.ritmoPoints || 0))
@@ -3451,7 +3677,7 @@ export default function HomePage() {
                           <span className="font-black text-purple-400 w-5">#{idx + 1}</span>
                           <span className="text-sm font-semibold text-white">{m.name}</span>
                         </div>
-                        <span className="badge badge-amber">⚡ {m.ritmoPoints || 0} pts</span>
+                        <span className="badge badge-purple">⚡ {m.ritmoPoints || 0} pts</span>
                       </div>
                     ))}
                 </div>
@@ -4137,18 +4363,41 @@ export default function HomePage() {
                 required
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">Fecha y Hora</label>
+                <label className="block text-xs font-semibold text-gray-300 mb-1">Día del Evento</label>
                 <input
-                  type="text"
-                  value={newEventDate}
-                  onChange={(e) => setNewEventDate(e.target.value)}
-                  placeholder="Ej: Sábado 23:00 - 03:30"
+                  type="date"
+                  value={newEventDay}
+                  onChange={(e) => setNewEventDay(e.target.value)}
                   className="form-input text-xs"
                   required
                 />
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-300 mb-1">Inicio</label>
+                  <input
+                    type="time"
+                    value={newEventStartTime}
+                    onChange={(e) => setNewEventStartTime(e.target.value)}
+                    className="form-input text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-300 mb-1">Fin</label>
+                  <input
+                    type="time"
+                    value={newEventEndTime}
+                    onChange={(e) => setNewEventEndTime(e.target.value)}
+                    className="form-input text-xs"
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-gray-300 mb-1">Precio / Entrada</label>
                 <input
@@ -4447,6 +4696,43 @@ export default function HomePage() {
                   <span className={`text-sm font-semibold ${selectedMemberProfile.isPublic ? 'text-emerald-400' : 'text-gray-500'}`}>
                     {selectedMemberProfile.isPublic ? '🌐 Público' : '🔒 Privado'}
                   </span>
+                </div>
+                <div className="bg-gray-900 rounded-xl p-3 border border-purple-500/30">
+                  <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider block mb-1">Nivel Técnico (Profesor)</span>
+                  {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'superadmin') ? (
+                    <select
+                      value={selectedMemberProfile.danceLevel || 'Iniciación'}
+                      onChange={async (e) => {
+                        const newLvl = e.target.value as 'Iniciación' | 'Intermedio' | 'Avanzado' | 'Master';
+                        try {
+                          await dbService.setStudentDanceLevel({
+                            studentUserId: selectedMemberProfile.id,
+                            danceLevel: newLvl,
+                            teacherName: currentUser.name,
+                          });
+                          setSelectedMemberProfile({ ...selectedMemberProfile, danceLevel: newLvl });
+                          setMembers((prev) =>
+                            prev.map((m) => (m.id === selectedMemberProfile.id ? { ...m, danceLevel: newLvl } : m))
+                          );
+                          setToastMessage(`🎓 Nivel de ${selectedMemberProfile.name} actualizado a ${newLvl}.`);
+                        } catch (err: any) {
+                          setErrorMessage(err.message || 'Error al actualizar el nivel técnico.');
+                        }
+                      }}
+                      className="form-input text-xs py-1 px-2 font-semibold border-purple-500/40"
+                    >
+                      <option value="Iniciación">Iniciación</option>
+                      <option value="Intermedio">Intermedio</option>
+                      <option value="Avanzado">Avanzado</option>
+                      <option value="Master">Master</option>
+                    </select>
+                  ) : (
+                    <span className="text-sm text-purple-300 font-bold">🎓 {selectedMemberProfile.danceLevel || 'Iniciación'}</span>
+                  )}
+                </div>
+                <div className="bg-gray-900 rounded-xl p-3 border border-amber-500/30">
+                  <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider block mb-1">Puntos de Ranking</span>
+                  <span className="text-sm text-amber-300 font-bold">🏅 {selectedMemberProfile.rankingPoints || 0} pts</span>
                 </div>
               </div>
 
@@ -4802,6 +5088,134 @@ export default function HomePage() {
           );
         })}
       </nav>
+
+      {/* Modal: QR de Puerta para Clase o Evento */}
+      <Modal
+        isOpen={!!qrDoorModal}
+        onClose={() => setQrDoorModal(null)}
+        title={qrDoorModal?.title || 'QR de Entrada'}
+      >
+        {qrDoorModal && (
+          <div className="space-y-4 text-center">
+            <div className="inline-block p-4 rounded-2xl bg-white shadow-xl">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+                  `${typeof window !== 'undefined' ? window.location.origin : ''}?checkin=${qrDoorModal.code}`
+                )}`}
+                alt={`QR ${qrDoorModal.code}`}
+                className="w-56 h-56 mx-auto"
+              />
+            </div>
+            <div className="p-3 rounded-xl bg-gray-950 border border-gray-800">
+              <p className="text-[11px] text-gray-400 mb-1">Código manual de entrada:</p>
+              <p className="font-mono text-2xl font-black tracking-widest text-emerald-400">{qrDoorModal.code}</p>
+            </div>
+            <p className="text-xs text-gray-400">
+              Los alumnos pueden escanear este QR con la cámara del móvil o introducir el código en{' '}
+              <strong className="text-white">📲 Fichar Entrada QR</strong> para sumar puntos de ranking y completar retos de asistencia.
+            </p>
+            <button type="button" onClick={() => setQrDoorModal(null)} className="btn-primary w-full justify-center text-xs">
+              Cerrar
+            </button>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal: Alumno Fichar Entrada QR */}
+      <Modal
+        isOpen={isCheckinModalOpen}
+        onClose={() => setIsCheckinModalOpen(false)}
+        title="📲 Fichar Entrada con Código QR"
+      >
+        <form
+          onSubmit={(e) => {
+            handleQrCheckIn(e);
+          }}
+          className="space-y-4"
+        >
+          <p className="text-xs text-gray-400">
+            Introduce el código que aparece en el QR de la puerta (ej: <code className="text-emerald-300">CL-XXXXXX</code> o{' '}
+            <code className="text-emerald-300">EV-XXXXXX</code>) para registrar tu asistencia y ganar puntos de ranking.
+          </p>
+          <div>
+            <label className="block text-xs font-semibold text-gray-300 mb-1">Código de Entrada</label>
+            <input
+              type="text"
+              value={checkinCodeInput}
+              onChange={(e) => setCheckinCodeInput(e.target.value.toUpperCase())}
+              placeholder="Ej: CL-A1B2C3"
+              className="form-input font-mono text-center text-base tracking-widest uppercase"
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setIsCheckinModalOpen(false)} className="btn-secondary text-xs">
+              Cancelar
+            </button>
+            <button type="submit" className="btn-primary text-xs">
+              ✅ Validar Entrada
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Visor de Temario del Curso */}
+      <Modal
+        isOpen={!!viewingProgram}
+        onClose={() => setViewingProgram(null)}
+        title={`📖 ${viewingProgram?.name || 'Temario del Curso'}`}
+      >
+        {viewingProgram && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="badge badge-purple">{viewingProgram.level}</span>
+              <span className="badge badge-cyan">{viewingProgram.discipline}</span>
+              <span className="badge badge-amber">⚡ +{viewingProgram.xpPoints} XP</span>
+              <span className="text-xs text-gray-400">
+                Profes: {(viewingProgram.teacherNames || []).join(', ') || 'Por asignar'}
+              </span>
+            </div>
+            {viewingProgram.description && (
+              <p className="text-xs text-gray-300 bg-gray-950 p-3 rounded-xl border border-gray-800 leading-relaxed">
+                {viewingProgram.description}
+              </p>
+            )}
+            <div className="space-y-2.5 max-h-[52vh] overflow-y-auto pr-1">
+              <h3 className="text-xs font-bold text-white uppercase tracking-wider">Módulos y Contenido</h3>
+              {(viewingProgram.modules || []).length === 0 ? (
+                <p className="text-xs text-gray-500 italic">Este curso aún no tiene módulos detallados.</p>
+              ) : (
+                (viewingProgram.modules || []).map((mod, idx) => (
+                  <div key={mod.id || idx} className="p-3 rounded-xl bg-gray-900 border border-gray-800 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">
+                        {idx + 1}. {mod.title}
+                      </span>
+                      {mod.duration && <span className="text-[10px] text-cyan-300 font-semibold">{mod.duration}</span>}
+                    </div>
+                    {mod.notes && <p className="text-[11px] text-gray-400 leading-relaxed">{mod.notes}</p>}
+                    {mod.videoUrl && (
+                      <a
+                        href={mod.videoUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-purple-300 hover:text-purple-200 underline"
+                      >
+                        🎬 Ver vídeo de referencia
+                      </a>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="flex justify-end pt-2">
+              <button type="button" onClick={() => setViewingProgram(null)} className="btn-primary text-xs">
+                Cerrar Temario
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Full-Screen Image Lightbox Modal (Flyers & Profile Photos) */}
       {lightboxImage && (

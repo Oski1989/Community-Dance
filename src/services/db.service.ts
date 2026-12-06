@@ -24,6 +24,8 @@ export interface UserProfile {
   socialVisibility?: 'public' | 'match_only';
   matchedUserIds?: string[];
   ritmoPoints?: number;
+  rankingPoints?: number;
+  danceLevel?: 'Iniciación' | 'Intermedio' | 'Avanzado' | 'Master';
   plan?: 'free' | 'pro';
 }
 
@@ -112,6 +114,7 @@ export interface SessionItem {
   schoolId?: string;
   schoolName?: string;
   createdById?: string;
+  checkinCode?: string;
   enrolledStudents?: EnrolledStudent[];
 }
 
@@ -165,6 +168,7 @@ export interface SocialEventItem {
   schoolName?: string;
   ownerId?: string;
   createdAt?: string;
+  checkinCode?: string;
   attendees?: SocialAttendee[];
 }
 
@@ -1678,6 +1682,36 @@ class DatabaseService {
     const res = await fetch(`/api/data?entity=reward&id=${encodeURIComponent(rewardId)}`, { method: 'DELETE' });
     const json = await res.json();
     if (!res.ok || !json.success) throw new Error(json.error || 'Error eliminando premio.');
+  }
+
+  async qrCheckIn(params: {
+    code: string;
+    userId: string;
+    userName: string;
+    danceRole?: string;
+  }): Promise<{ kind: string; title: string; pointsAdded: number; totalRankingPoints: number; completedQuests: string[] }> {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'qr_checkin', payload: params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Código QR no válido.');
+    return json;
+  }
+
+  async setStudentDanceLevel(params: {
+    studentUserId: string;
+    danceLevel: 'Iniciación' | 'Intermedio' | 'Avanzado' | 'Master';
+    teacherName: string;
+  }): Promise<void> {
+    const res = await fetch('/api/data', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'set_dance_level', payload: params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Error actualizando nivel del alumno.');
   }
 
   async updateSocialEvent(id: string, payload: Partial<SocialEventItem>): Promise<void> {

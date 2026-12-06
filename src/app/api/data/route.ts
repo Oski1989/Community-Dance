@@ -107,6 +107,58 @@ function parseQuestDesc(rawDesc: string | null | undefined) {
   };
 }
 
+async function awardAttendanceAndLinkedQuests(
+  supabase: any,
+  params: { userId: string; targetType: 'session' | 'social_event'; targetId: string; targetName: string; rankingPoints: number }
+) {
+  const { userId, targetType, targetId, targetName, rankingPoints } = params;
+  const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', userId).maybeSingle();
+  const pMeta = safeJsonParse<any>(prof?.nickname, {});
+  const rewardedIds: string[] = Array.isArray(pMeta.rewardedAttendanceIds) ? pMeta.rewardedAttendanceIds : [];
+
+  let pointsAdded = 0;
+  if (!rewardedIds.includes(targetId)) {
+    rewardedIds.push(targetId);
+    pMeta.rewardedAttendanceIds = rewardedIds;
+    pMeta.rankingPoints = (Number(pMeta.rankingPoints) || 0) + rankingPoints;
+    pointsAdded = rankingPoints;
+    await supabase.from('profiles').update({ nickname: JSON.stringify(pMeta) }).eq('id', userId);
+  }
+
+  // Auto-complete any active quests linked to this session or social_event
+  const { data: questsData } = await supabase.from('quests').select('*').eq('is_active', true);
+  const completedQuests: string[] = [];
+  for (const q of questsData || []) {
+    const qMeta = parseQuestDesc(q.description);
+    if (qMeta.linkedType === targetType && qMeta.linkedId === targetId && !qMeta.approvedUserIds.includes(userId)) {
+      qMeta.approvedUserIds.push(userId);
+      if (!qMeta.submittedByUserIds.includes(userId)) qMeta.submittedByUserIds.push(userId);
+      await supabase.from('quests').update({ description: JSON.stringify(qMeta) }).eq('id', q.id);
+
+      const pts = Number(q.points_reward) || 20;
+      pMeta.ritmoPoints = (Number(pMeta.ritmoPoints) || 0) + pts;
+      await supabase.from('profiles').update({ nickname: JSON.stringify(pMeta) }).eq('id', userId);
+
+      await supabase.from('notifications').insert({
+        user_id: userId,
+        title: `🏆 Reto de Asistencia Completado: ${q.title}`,
+        message: qMeta.benefitText
+          ? `Por asistir a "${targetName}" ganaste +${pts} Puntos de Ritmo y el beneficio: ${qMeta.benefitText}`
+          : `Por asistir a "${targetName}" ganaste +${pts} Puntos de Ritmo.`,
+        type: 'quest',
+        is_read: false,
+      });
+      completedQuests.push(q.title);
+    }
+  }
+
+  return {
+    pointsAdded,
+    totalRankingPoints: Number(pMeta.rankingPoints) || 0,
+    completedQuests,
+  };
+}
+
 /**
  * GET /api/data
  * Fetches programs, sessions, quests, community posts, social events, schools, site_config, rewards, and notifications from Supabase.
@@ -242,6 +294,7 @@ export async function GET(request: Request) {
           schoolId: gMeta.schoolId,
           schoolName: gMeta.schoolName,
           createdById: gMeta.createdById,
+          checkinCode: `CL-${String(s.id).slice(0, 6).toUpperCase()}`,
           enrolledStudents,
         };
       });
@@ -316,6 +369,7 @@ export async function GET(request: Request) {
           schoolName: parsed.schoolName || '',
           ownerId: parsed.ownerId || e.user_id || '',
           createdAt: e.created_at,
+          checkinCode: `EV-${String(e.id).slice(0, 6).toUpperCase()}`,
           attendees: Array.isArray(parsed.attendees) ? parsed.attendees : [],
         };
       });
@@ -901,6 +955,101 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, joined, attendees });
     }
 
+    if (entity === 'qr_checkin') {
+      const { code, userId, userName, danceRole } = payload;
+      const cleanCode = String(code || '').trim().toUpperCase();
+      if (!cleanCode || !userId) {
+        return NextResponse.json({ success: false, error: 'Código QR y usuario son obligatorios.' }, { status: 400 });
+      }
+
+      // 1. Try matching a Class (session)
+      const { data: allSessions } = await supabase.from('sessions').select('*, groups(id, name)');
+      const matchedSess = (allSessions || []).find(
+        (s: any) => `CL-${String(s.id).slice(0, 6).toUpperCase()}` === cleanCode || String(s.id).toUpperCase() === cleanCode
+      );
+
+      if (matchedSess) {
+        const gMeta = parseGroupMeta(matchedSess.groups?.name);
+        // Ensure student has a reservation row if not already enrolled
+        const { data: existingRes } = await supabase
+          .from('reservations')
+          .select('id')
+          .eq('session_id', matchedSess.id)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        if (!existingRes) {
+          await supabase.from('reservations').insert({
+            organization_id: matchedSess.organization_id || orgId,
+            session_id: matchedSess.id,
+            user_id: userId,
+            dance_role_used: danceRole === 'leader' ? 'leader' : danceRole === 'follower' ? 'follower' : 'unspecified',
+            status: 'confirmed',
+          });
+        }
+
+        gMeta.attendance[userId] = 'present';
+        await supabase.from('groups').update({ name: JSON.stringify(gMeta) }).eq('id', matchedSess.group_id);
+
+        const rewardRes = await awardAttendanceAndLinkedQuests(supabase, {
+          userId,
+          targetType: 'session',
+          targetId: matchedSess.id,
+          targetName: gMeta.name,
+          rankingPoints: 15,
+        });
+
+        return NextResponse.json({
+          success: true,
+          kind: 'session',
+          title: gMeta.name,
+          ...rewardRes,
+        });
+      }
+
+      // 2. Try matching a Social Event
+      const { data: allEvents } = await supabase.from('community_posts').select('*').eq('media_url', 'social_event');
+      const matchedEvent = (allEvents || []).find(
+        (e: any) => `EV-${String(e.id).slice(0, 6).toUpperCase()}` === cleanCode || String(e.id).toUpperCase() === cleanCode
+      );
+
+      if (matchedEvent) {
+        const evMeta = safeJsonParse<any>(matchedEvent.content, {});
+        const attendees: any[] = Array.isArray(evMeta.attendees) ? evMeta.attendees : [];
+        const existingIdx = attendees.findIndex((a) => a.userId === userId);
+        if (existingIdx >= 0) {
+          attendees[existingIdx].attendance = 'present';
+        } else {
+          attendees.push({
+            userId,
+            name: userName || 'Bailarín',
+            avatarUrl: '',
+            danceRole: danceRole || 'both',
+            attendance: 'present',
+          });
+        }
+        evMeta.attendees = attendees;
+        await supabase.from('community_posts').update({ content: JSON.stringify(evMeta) }).eq('id', matchedEvent.id);
+
+        const rewardRes = await awardAttendanceAndLinkedQuests(supabase, {
+          userId,
+          targetType: 'social_event',
+          targetId: matchedEvent.id,
+          targetName: evMeta.title || 'Evento Social',
+          rankingPoints: 25,
+        });
+
+        return NextResponse.json({
+          success: true,
+          kind: 'social_event',
+          title: evMeta.title || 'Evento Social',
+          ...rewardRes,
+        });
+      }
+
+      return NextResponse.json({ success: false, error: `Código QR "${cleanCode}" no encontrado.` }, { status: 404 });
+    }
+
     if (entity === 'reward') {
       const rewardPayload = {
         title: payload.title,
@@ -1227,7 +1376,18 @@ export async function PATCH(request: Request) {
         .eq('id', sess.group_id);
 
       if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
-      return NextResponse.json({ success: true, attendance: existingMeta.attendance });
+
+      let rewardRes = null;
+      if (status === 'present') {
+        rewardRes = await awardAttendanceAndLinkedQuests(supabase, {
+          userId: studentUserId,
+          targetType: 'session',
+          targetId: id,
+          targetName: existingMeta.name,
+          rankingPoints: 15,
+        });
+      }
+      return NextResponse.json({ success: true, attendance: existingMeta.attendance, rewardRes });
     }
 
     if (entity === 'social_event') {
@@ -1260,7 +1420,41 @@ export async function PATCH(request: Request) {
         a.userId === studentUserId ? { ...a, attendance: status } : a
       );
       await supabase.from('community_posts').update({ content: JSON.stringify(parsed) }).eq('id', id);
+
+      if (status === 'present') {
+        await awardAttendanceAndLinkedQuests(supabase, {
+          userId: studentUserId,
+          targetType: 'social_event',
+          targetId: id,
+          targetName: parsed.title || 'Evento Social',
+          rankingPoints: 25,
+        });
+      }
       return NextResponse.json({ success: true, attendees: parsed.attendees });
+    }
+
+    if (entity === 'set_dance_level') {
+      const { studentUserId, danceLevel, teacherName } = payload;
+      const validLevels = ['Iniciación', 'Intermedio', 'Avanzado', 'Master'];
+      if (!validLevels.includes(danceLevel)) {
+        return NextResponse.json({ success: false, error: 'Nivel inválido' }, { status: 400 });
+      }
+      const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', studentUserId).maybeSingle();
+      if (!prof) return NextResponse.json({ success: false, error: 'Alumno no encontrado' }, { status: 404 });
+
+      const meta = safeJsonParse<any>(prof.nickname, {});
+      meta.danceLevel = danceLevel;
+      await supabase.from('profiles').update({ nickname: JSON.stringify(meta), updated_at: new Date().toISOString() }).eq('id', studentUserId);
+
+      await supabase.from('notifications').insert({
+        user_id: studentUserId,
+        title: `🎓 ¡Subida de Nivel a ${danceLevel}!`,
+        message: `${teacherName || 'Tu profesor'} te ha asignado el nivel técnico: ${danceLevel}.`,
+        type: 'quest',
+        is_read: false,
+      });
+
+      return NextResponse.json({ success: true, danceLevel });
     }
 
     if (entity === 'community_post') {
