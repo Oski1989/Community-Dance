@@ -77,8 +77,31 @@ export default function HomePage() {
 
   // App Navigation & UI State
   const [activeTab, setActiveTab] = useState<string>('programs');
+  const [academicsSubTab, setAcademicsSubTab] = useState<'classes' | 'courses'>('classes');
+  const [communitySubTab, setCommunitySubTab] = useState<'feed' | 'members' | 'birthdays' | 'rankings'>('feed');
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+
+  const navigateTo = (tab: string) => {
+    if (tab === 'reservations') {
+      setActiveTab('programs');
+      setAcademicsSubTab('classes');
+    } else if (tab === 'programs') {
+      setActiveTab('programs');
+    } else if (tab === 'members_public') {
+      setActiveTab('community');
+      setCommunitySubTab('members');
+    } else if (tab === 'rankings') {
+      setActiveTab('community');
+      setCommunitySubTab('rankings');
+    } else if (tab === 'calendar') {
+      setActiveTab('community');
+      setCommunitySubTab('birthdays');
+    } else {
+      setActiveTab(tab);
+    }
+  };
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [modalType, setModalType] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string>('');
@@ -1142,7 +1165,7 @@ export default function HomePage() {
         activeTab={activeTab}
         isCloudConnected={isCloudConnected}
         onCloudHelpClick={() => setIsCloudModalOpen(true)}
-        onTabChange={setActiveTab}
+        onTabChange={navigateTo}
         onNotificationsClick={async () => {
           const nextOpen = !isNotificationsOpen;
           setIsNotificationsOpen(nextOpen);
@@ -1170,7 +1193,7 @@ export default function HomePage() {
           <Sidebar
             currentRole={currentUser.role}
             activeTab={activeTab}
-            onTabChange={setActiveTab}
+            onTabChange={navigateTo}
             isMobileOpen={isMobileMenuOpen}
             onMobileClose={() => setIsMobileMenuOpen(false)}
             onLoginClick={() => setIsAuthModalOpen(true)}
@@ -1425,7 +1448,11 @@ export default function HomePage() {
                 {/* Tarjeta de Resumen */}
                 <div className="glass-panel p-6 flex flex-col justify-between space-y-6">
                   <div className="text-center space-y-3">
-                    <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-purple-600 via-pink-500 to-indigo-600 flex items-center justify-center font-bold text-white text-4xl shadow-xl mx-auto overflow-hidden border-2 border-purple-400/40">
+                    <div
+                      onClick={() => profileForm.avatarUrl && setLightboxImage({ url: profileForm.avatarUrl, title: profileForm.name || 'Mi Foto de Perfil' })}
+                      title={profileForm.avatarUrl ? 'Clic para ampliar foto' : ''}
+                      className={`w-24 h-24 rounded-3xl bg-gradient-to-tr from-purple-600 via-pink-500 to-indigo-600 flex items-center justify-center font-bold text-white text-4xl shadow-xl mx-auto overflow-hidden border-2 border-purple-400/40 ${profileForm.avatarUrl ? 'cursor-pointer hover:scale-105 transition' : ''}`}
+                    >
                       {profileForm.avatarUrl ? (
                         <img src={profileForm.avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
                       ) : (
@@ -1444,7 +1471,7 @@ export default function HomePage() {
                   <div className="space-y-3 pt-4 border-t border-gray-800 text-xs">
                     <div className="flex justify-between text-gray-400">
                       <span>Rol de Baile:</span>
-                      <strong className="text-purple-300">{profileForm.danceRole.toUpperCase()}</strong>
+                      <strong className="text-purple-300">{formatDanceRole(profileForm.danceRole)}</strong>
                     </div>
                     <div className="flex justify-between text-gray-400">
                       <span>Escuela Activa:</span>
@@ -1952,11 +1979,11 @@ export default function HomePage() {
                         Crear Cuenta / Iniciar Sesión
                       </button>
                     ) : (
-                      <button onClick={() => setActiveTab('programs')} className="btn-primary text-xs py-2 px-4">
+                      <button onClick={() => navigateTo('programs')} className="btn-primary text-xs py-2 px-4">
                         Explorar Clases
                       </button>
                     )}
-                    <button onClick={() => setActiveTab('members_public')} className="btn-secondary text-xs py-2 px-4">
+                    <button onClick={() => navigateTo('members_public')} className="btn-secondary text-xs py-2 px-4">
                       Ver Integrantes
                     </button>
                   </div>
@@ -1967,7 +1994,7 @@ export default function HomePage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('reservations')}
+                  onClick={() => navigateTo('reservations')}
                   className="glass-panel p-5 text-left hover:scale-[1.01] transition cursor-pointer space-y-2"
                 >
                   <span className="text-2xl">📅</span>
@@ -1996,26 +2023,49 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* ─── 1. TAB: PROGRAMAS Y CLASES ─── */}
+          {/* ─── 1. TAB: CURSOS / CLASES (UNIFICADO) ─── */}
           {activeTab === 'programs' && (
-            <div className="space-y-8 animate-fade-in">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div>
-                  <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Programas Académicos & Temarios</h1>
-                  <p className="text-gray-400 text-sm mt-1">Estructura pedagógica por niveles, vídeos y módulos guardados en Supabase.</p>
-                </div>
-                {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'owner' || currentUser.role === 'superadmin') && (
-                  <button
-                    onClick={() => {
-                      setModalType('program');
-                      setIsModalOpen(true);
-                    }}
-                    className="btn-primary text-xs"
-                  >
-                    + Crear Nuevo Programa
-                  </button>
-                )}
+            <div className="space-y-6 animate-fade-in">
+              <div className="flex bg-gray-900 p-1 rounded-2xl border border-gray-800 w-full sm:w-fit">
+                <button
+                  type="button"
+                  onClick={() => setAcademicsSubTab('classes')}
+                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                    academicsSubTab === 'classes' ? 'bg-purple-600 text-white shadow' : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  📅 Clases & Horarios ({sessions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAcademicsSubTab('courses')}
+                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                    academicsSubTab === 'courses' ? 'bg-purple-600 text-white shadow' : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  📚 Cursos & Temarios ({programs.length})
+                </button>
               </div>
+
+              {academicsSubTab === 'courses' && (
+                <div className="space-y-8">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div>
+                      <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Cursos & Temarios</h1>
+                      <p className="text-gray-400 text-sm mt-1">Estructura pedagógica por niveles, vídeos y módulos guardados en Supabase.</p>
+                    </div>
+                    {currentUser && (currentUser.role === 'teacher' || currentUser.role === 'owner' || currentUser.role === 'superadmin') && (
+                      <button
+                        onClick={() => {
+                          setModalType('program');
+                          setIsModalOpen(true);
+                        }}
+                        className="btn-primary text-xs"
+                      >
+                        + Crear Nuevo Curso
+                      </button>
+                    )}
+                  </div>
 
               {programs.length === 0 ? (
                 <div className="glass-panel p-10 text-center space-y-3">
@@ -2097,6 +2147,8 @@ export default function HomePage() {
                   ))}
                 </div>
               )}
+                </div>
+              )}
             </div>
           )}
 
@@ -2117,8 +2169,8 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* ─── 3. TAB: RESERVAS & AFOROS ─── */}
-          {activeTab === 'reservations' && (
+          {/* ─── 3. SUB-SECCIÓN: CLASES & HORARIOS (DENTRO DE CURSOS / CLASES) ─── */}
+          {activeTab === 'programs' && academicsSubTab === 'classes' && (
             <div className="space-y-8 animate-fade-in">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
@@ -2654,9 +2706,54 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* ─── 7. TAB: COMUNIDAD ─── */}
+          {/* ─── 7. TAB: COMUNIDAD UNIFICADA (MURO, INTEGRANTES, CUMPLEAÑOS, RANKINGS) ─── */}
           {activeTab === 'community' && (
-            <div className="space-y-8 animate-fade-in">
+            <div className="space-y-6 animate-fade-in">
+              <div className="flex bg-gray-900 p-1 rounded-2xl border border-gray-800 overflow-x-auto no-scrollbar w-full sm:w-fit">
+                <button
+                  type="button"
+                  onClick={() => setCommunitySubTab('feed')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition shrink-0 ${
+                    communitySubTab === 'feed' ? 'bg-purple-600 text-white shadow' : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  💬 Muro Social
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommunitySubTab('members')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition shrink-0 ${
+                    communitySubTab === 'members' ? 'bg-purple-600 text-white shadow' : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  👥 Integrantes ({members.filter((m) => m.isPublic).length})
+                </button>
+                {currentUser && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setCommunitySubTab('birthdays')}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition shrink-0 ${
+                        communitySubTab === 'birthdays' ? 'bg-purple-600 text-white shadow' : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      🎂 Cumpleaños
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCommunitySubTab('rankings')}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition shrink-0 ${
+                        communitySubTab === 'rankings' ? 'bg-purple-600 text-white shadow' : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      🏅 Rankings
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {communitySubTab === 'feed' && (
+                <div className="space-y-8">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
                   <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Comunidad & Muro Social</h1>
@@ -2763,6 +2860,8 @@ export default function HomePage() {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
                 </div>
               )}
             </div>
@@ -2914,7 +3013,7 @@ export default function HomePage() {
           )}
 
           {/* ─── 9. TAB: DIRECTORIO INTEGRANTES (PÚBLICO Y FILTRABLE) ─── */}
-          {activeTab === 'members_public' && (
+          {activeTab === 'community' && communitySubTab === 'members' && (
             <div className="space-y-8 animate-fade-in">
               <div>
                 <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Integrantes de la Comunidad</h1>
@@ -2992,7 +3091,11 @@ export default function HomePage() {
                       <div key={m.id} className="glass-panel p-5 flex flex-col justify-between hover:border-purple-500/40 transition">
                         <div>
                           <div className="flex items-center justify-between mb-3">
-                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-purple-600/40 to-indigo-600/40 border border-purple-500/30 flex items-center justify-center overflow-hidden shrink-0">
+                            <div
+                              onClick={() => m.avatarUrl && setLightboxImage({ url: m.avatarUrl, title: m.name })}
+                              title={m.avatarUrl ? 'Clic para ampliar foto' : ''}
+                              className={`w-12 h-12 rounded-2xl bg-gradient-to-tr from-purple-600/40 to-indigo-600/40 border border-purple-500/30 flex items-center justify-center overflow-hidden shrink-0 ${m.avatarUrl ? 'cursor-pointer hover:scale-105 transition' : ''}`}
+                            >
                               {m.avatarUrl ? (
                                 <img src={m.avatarUrl} alt={m.name} className="w-full h-full object-cover" />
                               ) : (
@@ -3189,9 +3292,16 @@ export default function HomePage() {
                       <div key={soc.id} className="glass-panel p-6 flex flex-col justify-between hover:border-purple-500/40 transition space-y-3">
                         <div>
                           {soc.flyerUrl && (
-                            <div className="relative mb-3 rounded-2xl overflow-hidden border border-purple-500/30 aspect-[9/16] max-h-[420px] w-full bg-gray-900 shadow-lg">
-                              <img src={soc.flyerUrl} alt={`Flyer ${soc.title}`} className="w-full h-full object-cover" />
+                            <div
+                              onClick={() => setLightboxImage({ url: soc.flyerUrl!, title: soc.title })}
+                              title="Clic para ampliar flyer"
+                              className="relative mb-3 rounded-2xl overflow-hidden border border-purple-500/30 aspect-[9/16] max-h-[420px] w-full bg-gray-900 shadow-lg cursor-pointer group"
+                            >
+                              <img src={soc.flyerUrl} alt={`Flyer ${soc.title}`} className="w-full h-full object-cover group-hover:scale-[1.02] transition" />
                               <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent" />
+                              <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-lg bg-black/60 text-white text-[10px] font-semibold opacity-80 group-hover:opacity-100">
+                                🔍 Ampliar
+                              </span>
                               <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
                                 <span className="badge badge-purple text-[11px]">{soc.badge}</span>
                                 <span className="badge badge-emerald text-[11px]">{soc.price}</span>
@@ -3320,8 +3430,8 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* ─── 11. TAB: RANKINGS DE LA COMUNIDAD (SOLO REGISTRADOS) ─── */}
-          {activeTab === 'rankings' && currentUser && (
+          {/* ─── 11. SUB-SECCIÓN: RANKINGS (DENTRO DE COMUNIDAD) ─── */}
+          {activeTab === 'community' && communitySubTab === 'rankings' && currentUser && (
             <div className="space-y-8 animate-fade-in">
               <div>
                 <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">🏅 Rankings de la Comunidad</h1>
@@ -3366,21 +3476,20 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* ─── 12. TAB: CALENDARIO DE CUMPLEAÑOS, CLASES Y EVENTOS (SOLO REGISTRADOS) ─── */}
-          {activeTab === 'calendar' && currentUser && (
-            <div className="space-y-8 animate-fade-in">
+          {/* ─── 12. SUB-SECCIÓN: CUMPLEAÑOS (DENTRO DE COMUNIDAD) ─── */}
+          {activeTab === 'community' && communitySubTab === 'birthdays' && currentUser && (
+            <div className="space-y-6 animate-fade-in">
               <div>
-                <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">🎂 Calendario de Cumpleaños & Agenda</h1>
-                <p className="text-gray-400 text-sm mt-1">Cumpleaños de la comunidad, clases y eventos sociales programados.</p>
+                <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">🎂 Cumpleaños de la Comunidad</h1>
+                <p className="text-gray-400 text-sm mt-1">Envía un toque de felicitación a quienes cumplen años.</p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="glass-panel p-6 space-y-3">
-                  <h2 className="font-heading font-bold text-lg text-pink-300">🎂 Cumpleaños de la Comunidad</h2>
-                  {members.filter((m) => m.birthdate && m.isPublic).length === 0 ? (
-                    <p className="text-xs text-gray-500">Aún no hay cumpleaños registrados en los perfiles.</p>
-                  ) : (
-                    members
+              <div className="glass-panel p-6 space-y-3">
+                {members.filter((m) => m.birthdate && m.isPublic).length === 0 ? (
+                  <p className="text-xs text-gray-500">Aún no hay cumpleaños registrados en los perfiles.</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {members
                       .filter((m) => m.birthdate && m.isPublic)
                       .sort((a, b) => (a.birthdate || '').slice(5).localeCompare((b.birthdate || '').slice(5)))
                       .map((m) => (
@@ -3400,25 +3509,9 @@ export default function HomePage() {
                             🎂 Felicitar 👏
                           </button>
                         </div>
-                      ))
-                  )}
-                </div>
-
-                <div className="glass-panel p-6 space-y-3">
-                  <h2 className="font-heading font-bold text-lg text-purple-300">🗓️ Próximas Clases y Eventos</h2>
-                  {sessions.map((s) => (
-                    <div key={s.id} className="p-3 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">💃 {s.name}</span>
-                      <span className="badge badge-purple">{s.time}</span>
-                    </div>
-                  ))}
-                  {socialEvents.map((e) => (
-                    <div key={e.id} className="p-3 rounded-xl bg-gray-900 border border-purple-500/30 flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">🎉 {e.title}</span>
-                      <span className="badge badge-emerald">{e.date}</span>
-                    </div>
-                  ))}
-                </div>
+                      ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -4341,7 +4434,7 @@ export default function HomePage() {
                 </div>
                 <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
                   <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider block mb-1">Rol de Baile</span>
-                  <span className="text-sm text-cyan-300 font-semibold">🎭 {selectedMemberProfile.danceRole || 'Ambos'}</span>
+                  <span className="text-sm text-cyan-300 font-semibold">🎭 {formatDanceRole(selectedMemberProfile.danceRole)}</span>
                 </div>
                 <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
                   <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider block mb-1">Estado</span>
@@ -4681,10 +4774,10 @@ export default function HomePage() {
       {/* Mobile Native-Style Bottom Navigation Bar */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-gray-800 px-2 py-1.5 flex items-center justify-around">
         {[
-          { id: 'programs', icon: '📚', label: 'Cursos' },
-          { id: 'reservations', icon: '📅', label: 'Clases' },
-          { id: 'socials', icon: '🎉', label: 'Sociales' },
-          { id: 'members_public', icon: '👥', label: 'Gente' },
+          { id: 'programs', icon: '💃', label: 'Clases' },
+          { id: 'community', icon: '💬', label: 'Comunidad' },
+          { id: 'socials', icon: '🎉', label: 'Eventos' },
+          { id: 'quests', icon: '🏆', label: 'Retos' },
           { id: 'student_profile', icon: '👤', label: currentUser ? 'Perfil' : 'Entrar' },
         ].map((item) => {
           const isActive = activeTab === item.id;
@@ -4693,10 +4786,10 @@ export default function HomePage() {
               key={item.id}
               type="button"
               onClick={() => {
-                if (item.id === 'student_profile' && !currentUser) {
+                if ((item.id === 'student_profile' || item.id === 'quests') && !currentUser) {
                   setIsAuthModalOpen(true);
                 } else {
-                  setActiveTab(item.id);
+                  navigateTo(item.id);
                 }
               }}
               className={`flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-semibold transition ${
@@ -4709,6 +4802,31 @@ export default function HomePage() {
           );
         })}
       </nav>
+
+      {/* Full-Screen Image Lightbox Modal (Flyers & Profile Photos) */}
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-fade-in"
+        >
+          <div className="w-full max-w-2xl flex items-center justify-between mb-3">
+            <span className="text-white font-heading font-bold text-sm truncate pr-4">{lightboxImage.title}</span>
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
+            >
+              ✕ Cerrar
+            </button>
+          </div>
+          <img
+            src={lightboxImage.url}
+            alt={lightboxImage.title}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82vh] max-w-full rounded-2xl object-contain shadow-2xl border border-white/10"
+          />
+        </div>
+      )}
     </div>
   );
 }

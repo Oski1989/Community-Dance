@@ -66,11 +66,17 @@ html[data-theme="light"] .glass-panel {
 }
 
 html[data-theme="light"] .bg-slate-950,
+html[data-theme="light"] .bg-slate-950\/60,
 html[data-theme="light"] .bg-slate-950\/90,
 html[data-theme="light"] .bg-slate-950\/95,
 html[data-theme="light"] .bg-slate-900 {
   background-color: #FFFFFF !important;
   color: #0F172A;
+}
+
+html[data-theme="light"] .bg-purple-600\/30 {
+  background-color: #EDE9FE !important;
+  color: #5B21B6 !important;
 }
 
 html[data-theme="light"] .bg-gray-900,

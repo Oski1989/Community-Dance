@@ -28,54 +28,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
           { id: 'invitations', label: 'Usuarios & Roles (Global)', icon: '⚙️' },
           { id: 'dashboard', label: 'Resumen KPI & Dirección', icon: '📊' },
           { id: 'quests', label: 'Retos & Canjes', icon: '🏆' },
-          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
-          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'owner':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'school_management', label: 'Mi Escuela & Profesores', icon: '🏛️' },
           { id: 'dashboard', label: 'Resumen KPI Escuela', icon: '📊' },
-          { id: 'reservations', label: 'Mis Clases & Listas', icon: '📅' },
           { id: 'quests', label: 'Retos & Canjes', icon: '🏆' },
-          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
-          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'admin':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'dashboard', label: 'Resumen KPI & Dirección', icon: '📊' },
-          { id: 'reservations', label: 'Clases & Control Aforos', icon: '📅' },
           { id: 'attendance', label: 'Asistencia & Check-In', icon: '📋' },
           { id: 'quests', label: 'Retos & Canjes', icon: '🏆' },
-          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
-          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'teacher':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'school_management', label: 'Escuelas & Vinculaciones', icon: '🏛️' },
-          { id: 'programs', label: 'Mis Temarios & Cursos', icon: '📚' },
-          { id: 'reservations', label: 'Mis Clases & Listas', icon: '📅' },
           { id: 'quests', label: 'Retos & Puntos', icon: '🏆' },
-          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
-          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'reception':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'attendance', label: 'Check-In QR', icon: '📋' },
-          { id: 'reservations', label: 'Gestión de Aforos', icon: '📅' },
-          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
-          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'student':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Privacidad', icon: '👤' },
-          { id: 'reservations', label: 'Mis Clases & Reservas', icon: '📅' },
           { id: 'quests', label: 'Retos & Canjear Puntos', icon: '🏆' },
-          { id: 'rankings', label: 'Rankings Comunidad', icon: '🏅' },
-          { id: 'calendar', label: 'Calendario & Cumples', icon: '🎂' },
         ];
       case 'guest':
       default:
@@ -121,18 +103,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </nav>
         </div>
       </div>
-
-      <div className="p-3 rounded-2xl bg-gradient-to-br from-slate-900 to-purple-950/40 border border-purple-500/20 text-xs space-y-1">
-        <p className="font-semibold text-purple-300">📱 Comuny Dance WebApp</p>
-        <p className="text-gray-400 text-[11px]">Accede directo desde tu móvil instalando la app.</p>
-      </div>
     </div>
   );
 
   return (
     <>
       {/* Desktop Sidebar (Only rendered if items exist or in guest mode) */}
-      <aside className="w-64 border-r border-[var(--border-subtle)] bg-slate-950/60 hidden md:flex flex-col min-h-[calc(100vh-4rem)]">
+      <aside className="w-64 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden md:flex flex-col min-h-[calc(100vh-4rem)]">
         {renderNavContent()}
       </aside>
 

@@ -50,18 +50,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
   const publicNavItems = [
-    { id: 'about', label: 'De Qué Va', icon: 'ℹ️' },
-    { id: 'programs', label: 'Cursos & Temarios', icon: '📚' },
-    { id: 'reservations', label: 'Clases & Horarios', icon: '📅' },
-    { id: 'community', label: 'Muro Social', icon: '💬' },
-    { id: 'members_public', label: 'Integrantes', icon: '👥' },
+    { id: 'about', label: 'Inicio', icon: 'ℹ️' },
+    { id: 'programs', label: 'Cursos / Clases', icon: '💃' },
+    { id: 'community', label: 'Comunidad', icon: '💬' },
     { id: 'socials', label: 'Eventos Sociales', icon: '🎉' },
-    ...(isLoggedIn
-      ? [
-          { id: 'rankings', label: 'Rankings', icon: '🏅' },
-          { id: 'calendar', label: 'Calendario', icon: '🎂' },
-        ]
-      : []),
   ];
 
   const getRoleLabel = (role: string) => {
