@@ -1168,10 +1168,6 @@ class DatabaseService {
   }
 
   async reserveSession(sessionId: string, userId: string, danceRole: string = 'both'): Promise<{ success: boolean; enrolled?: boolean; isWaitlist: boolean; message: string }> {
-    const sessions = await this.getSessions();
-    const target = sessions.find((s) => s.id === sessionId);
-    if (!target) return { success: false, isWaitlist: false, message: 'Sesión no encontrada.' };
-
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
         method: 'POST',
@@ -1180,18 +1176,14 @@ class DatabaseService {
       });
       const json = await res.json();
       if (res.ok && json.success) {
-        const updatedSessions = sessions.map((s) => {
-          if (s.id !== sessionId) return s;
-          if (json.enrolled === false) {
-            return { ...s, confirmed: Math.max(0, s.confirmed - 1) };
-          }
-          return json.isWaitlist ? { ...s, waitlist: s.waitlist + 1 } : { ...s, confirmed: s.confirmed + 1 };
-        });
-        saveStorage(STORAGE_KEYS.SESSIONS, updatedSessions);
         return { success: true, enrolled: json.enrolled, isWaitlist: Boolean(json.isWaitlist), message: json.message };
       }
       return { success: false, isWaitlist: false, message: json.error || 'Error al reservar plaza.' };
     }
+
+    const sessions = await this.getSessions();
+    const target = sessions.find((s) => s.id === sessionId);
+    if (!target) return { success: false, isWaitlist: false, message: 'Sesión no encontrada.' };
 
     const org = await this.getPrimaryOrganization();
     const isFull = target.confirmed >= target.capacity;

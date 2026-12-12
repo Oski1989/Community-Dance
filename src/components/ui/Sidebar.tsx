@@ -47,12 +47,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'school_management', label: 'Escuelas & Vinculaciones', icon: '🏛️' },
+          { id: 'dashboard', label: 'Balances & Resumen', icon: '📊' },
           { id: 'quests', label: 'Retos & Puntos', icon: '🏆' },
         ];
       case 'reception':
         return [
           { id: 'student_profile', label: 'Mi Perfil & Ficha', icon: '👤' },
           { id: 'attendance', label: 'Check-In QR', icon: '📋' },
+          { id: 'dashboard', label: 'Balances & Aforos', icon: '📊' },
         ];
       case 'student':
         return [

@@ -264,6 +264,11 @@ export default function HomePage() {
   const [qrScannerError, setQrScannerError] = useState('');
   const qrVideoRef = useRef<HTMLVideoElement | null>(null);
   const [respondingLinkIds, setRespondingLinkIds] = useState<Record<string, boolean>>({});
+  const [reservingSessionIds, setReservingSessionIds] = useState<Record<string, boolean>>({});
+  const [birthdayView, setBirthdayView] = useState<'calendar' | 'list'>('calendar');
+  const [birthdayMonthFilter, setBirthdayMonthFilter] = useState<string>('all');
+  const [birthdaySearch, setBirthdaySearch] = useState<string>('');
+  const [birthdayCalendarMonth, setBirthdayCalendarMonth] = useState<number>(() => new Date().getMonth());
 
   // 7. School creation & linking
   const [newSchoolName, setNewSchoolName] = useState('');
@@ -811,17 +816,62 @@ export default function HomePage() {
       setToastMessage('⚠️ Solo los alumnos pueden inscribirse en las clases.');
       return;
     }
+    if (reservingSessionIds[sessionId]) return;
+    setReservingSessionIds((prev) => ({ ...prev, [sessionId]: true }));
     try {
       const res = await dbService.reserveSession(
         sessionId,
         currentUser.id,
         currentUser.danceRole || 'both'
       );
-      const updated = await dbService.getSessions();
-      setSessions(updated);
-      setToastMessage(res.message);
+      if (res.success) {
+        setSessions((prev) =>
+          prev.map((s) => {
+            if (s.id !== sessionId) return s;
+            const list = s.enrolledStudents || [];
+            if (res.enrolled === false) {
+              const removed = list.find((st) => st.userId === currentUser.id);
+              return {
+                ...s,
+                confirmed: removed?.status === 'waitlist' ? s.confirmed : Math.max(0, s.confirmed - 1),
+                waitlist: removed?.status === 'waitlist' ? Math.max(0, s.waitlist - 1) : s.waitlist,
+                enrolledStudents: list.filter((st) => st.userId !== currentUser.id),
+              };
+            }
+            const nextStatus = res.isWaitlist ? 'waitlist' : 'confirmed';
+            const exists = list.some((st) => st.userId === currentUser.id);
+            const nextList = exists
+              ? list
+              : [
+                  ...list,
+                  {
+                    reservationId: `temp_${Date.now()}`,
+                    userId: currentUser.id!,
+                    name: currentUser.name,
+                    email: currentUser.email,
+                    avatarUrl: currentUser.avatarUrl,
+                    danceRole: currentUser.danceRole || 'both',
+                    status: nextStatus,
+                    attendance: 'pending' as const,
+                  },
+                ];
+            return {
+              ...s,
+              confirmed: res.isWaitlist ? s.confirmed : s.confirmed + 1,
+              waitlist: res.isWaitlist ? s.waitlist + 1 : s.waitlist,
+              enrolledStudents: nextList,
+            };
+          })
+        );
+        setToastMessage(res.message);
+        dbService.getSessions().then(setSessions).catch(() => {});
+      } else {
+        setErrorMessage(res.message);
+      }
     } catch (err: any) {
       setErrorMessage(err.message || 'Error al procesar reserva.');
+    } finally {
+      setReservingSessionIds((prev) => ({ ...prev, [sessionId]: false }));
     }
   };
 
@@ -1394,6 +1444,54 @@ export default function HomePage() {
 
         {/* Main Content Area */}
         <main className="flex-1 p-4 sm:p-6 md:p-8 pb-24 md:pb-12 overflow-y-auto max-w-7xl mx-auto w-full">
+          {/* Mobile Divided Management Sub-Navigation (Shows all role tabs including Balances & KPI) */}
+          {currentUser && ['superadmin', 'owner', 'admin', 'teacher', 'reception'].includes(currentUser.role) && ['saas_management', 'school_management', 'invitations', 'dashboard', 'attendance'].includes(activeTab) && (
+            <div className="md:hidden mb-4 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {(currentUser.role === 'superadmin'
+                ? [
+                    { id: 'saas_management', label: '👑 SaaS & Web' },
+                    { id: 'invitations', label: '⚙️ Usuarios' },
+                    { id: 'dashboard', label: '📊 Balances' },
+                    { id: 'attendance', label: '📋 Check-In QR' },
+                  ]
+                : currentUser.role === 'owner'
+                ? [
+                    { id: 'school_management', label: '🏛️ Mi Escuela' },
+                    { id: 'dashboard', label: '📊 Balances' },
+                    { id: 'attendance', label: '📋 Check-In QR' },
+                  ]
+                : currentUser.role === 'admin'
+                ? [
+                    { id: 'dashboard', label: '📊 Balances' },
+                    { id: 'attendance', label: '📋 Check-In QR' },
+                  ]
+                : currentUser.role === 'teacher'
+                ? [
+                    { id: 'school_management', label: '🏛️ Escuelas' },
+                    { id: 'dashboard', label: '📊 Balances' },
+                    { id: 'attendance', label: '📋 Check-In QR' },
+                  ]
+                : [
+                    { id: 'attendance', label: '📋 Check-In QR' },
+                    { id: 'dashboard', label: '📊 Balances' },
+                  ]
+              ).map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => navigateTo(sub.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition border ${
+                    activeTab === sub.id
+                      ? 'bg-purple-600 text-white border-purple-400 shadow'
+                      : 'bg-gray-900 text-gray-300 border-gray-800 hover:text-white'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Toast Notification Alert */}
           {toastMessage && (
             <div className="mb-6 p-4 rounded-xl bg-purple-900/40 border border-purple-500/50 text-purple-200 text-sm flex items-center justify-between animate-fade-in shadow-glow-violet">
@@ -2520,8 +2618,8 @@ export default function HomePage() {
           {activeTab === 'dashboard' && (
             <div className="space-y-8 animate-fade-in">
               <div>
-                <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">Panel de Dirección</h1>
-                <p className="text-gray-400 text-sm mt-1">Métricas reales calculadas directamente de la base de datos.</p>
+                <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">📊 Balances & Panel de Dirección</h1>
+                <p className="text-gray-400 text-sm mt-1">Métricas y balances reales calculados directamente de la base de datos.</p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
@@ -2529,6 +2627,30 @@ export default function HomePage() {
                 <StatCard title="Ocupación de Aforos" value={`${occupancyRate}%`} subtitle={`${totalSessionsConfirmed} de ${totalSessionsCapacity} plazas`} icon="📊" trend="Tiempo Real" trendUp={true} />
                 <StatCard title="Equipo & Profesores" value={staffMembersCount} subtitle="Gestión y docentes" icon="🕺" trend="Personal" trendUp={true} />
                 <StatCard title="Sesiones Programadas" value={sessions.length} subtitle="En calendario activo" icon="📅" trend="Semanales" trendUp={true} />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="glass-panel p-5 space-y-2">
+                  <p className="text-xs font-bold text-purple-300 uppercase tracking-wider">💃 Balance de Clases</p>
+                  <p className="text-2xl font-extrabold text-white">{totalSessionsConfirmed} <span className="text-xs font-normal text-gray-400">/ {totalSessionsCapacity} plazas</span></p>
+                  <p className="text-xs text-gray-400">
+                    Lista de espera: <strong className="text-amber-300">{sessions.reduce((acc, s) => acc + (s.waitlist || 0), 0)}</strong> · Escuelas: <strong className="text-cyan-300">{schools.length}</strong>
+                  </p>
+                </div>
+                <div className="glass-panel p-5 space-y-2">
+                  <p className="text-xs font-bold text-emerald-300 uppercase tracking-wider">🎉 Balance de Eventos Sociales</p>
+                  <p className="text-2xl font-extrabold text-white">{socialEvents.length} <span className="text-xs font-normal text-gray-400">eventos activos</span></p>
+                  <p className="text-xs text-gray-400">
+                    Total confirmados/probables: <strong className="text-emerald-300">{socialEvents.reduce((acc, ev) => acc + (ev.attendees?.length || 0), 0)}</strong>
+                  </p>
+                </div>
+                <div className="glass-panel p-5 space-y-2">
+                  <p className="text-xs font-bold text-amber-300 uppercase tracking-wider">🏆 Balance de Retos & Puntos</p>
+                  <p className="text-2xl font-extrabold text-white">{quests.length} <span className="text-xs font-normal text-gray-400">retos publicados</span></p>
+                  <p className="text-xs text-gray-400">
+                    Puntos de Ritmo en circulación: <strong className="text-amber-300">{members.reduce((acc, m) => acc + (m.ritmoPoints || 0), 0)} pts</strong>
+                  </p>
+                </div>
               </div>
             </div>
           )}
@@ -2666,12 +2788,18 @@ export default function HomePage() {
 
                               {(!currentUser || currentUser.role === 'student') ? (
                                 <button
+                                  type="button"
+                                  disabled={!!reservingSessionIds[sess.id]}
                                   onClick={() => handleReserve(sess.id)}
                                   className={myEnrollment
-                                    ? 'px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold transition'
-                                    : 'btn-primary text-xs'}
+                                    ? 'px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 disabled:opacity-50 border border-rose-500/30 text-rose-300 text-xs font-semibold transition'
+                                    : 'btn-primary text-xs disabled:opacity-50'}
                                 >
-                                  {myEnrollment ? 'Desinscribirse' : 'Inscribirse'}
+                                  {reservingSessionIds[sess.id]
+                                    ? '⏳ Procesando...'
+                                    : myEnrollment
+                                    ? 'Desinscribirse'
+                                    : 'Inscribirse'}
                                 </button>
                               ) : (
                                 <span className="text-[11px] px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-gray-400">
@@ -4070,44 +4198,214 @@ export default function HomePage() {
           )}
 
           {/* ─── 12. SUB-SECCIÓN: CUMPLEAÑOS (DENTRO DE COMUNIDAD) ─── */}
-          {activeTab === 'community' && communitySubTab === 'birthdays' && currentUser && (
-            <div className="space-y-6 animate-fade-in">
-              <div>
-                <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">🎂 Cumpleaños de la Comunidad</h1>
-                <p className="text-gray-400 text-sm mt-1">Envía un toque de felicitación a quienes cumplen años.</p>
-              </div>
+          {activeTab === 'community' && communitySubTab === 'birthdays' && currentUser && (() => {
+            const monthNames = [
+              'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+              'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+            ];
+            const formatBirthdayNoYear = (raw?: string) => {
+              if (!raw) return '';
+              const parts = raw.split('-');
+              if (parts.length < 3) return raw.slice(5);
+              const mIdx = Number(parts[1]) - 1;
+              const dayNum = Number(parts[2]);
+              return `${dayNum} de ${monthNames[mIdx] || parts[1]}`;
+            };
 
-              <div className="glass-panel p-6 space-y-3">
-                {members.filter((m) => m.birthdate && m.isPublic).length === 0 ? (
-                  <p className="text-xs text-gray-500">Aún no hay cumpleaños registrados en los perfiles.</p>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {members
-                      .filter((m) => m.birthdate && m.isPublic)
-                      .sort((a, b) => (a.birthdate || '').slice(5).localeCompare((b.birthdate || '').slice(5)))
-                      .map((m) => (
-                        <div key={m.id} className="p-3 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-semibold text-white">{m.name}</p>
-                            <p className="text-xs text-pink-300">🎈 {m.birthdate}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await dbService.nudgeMember(m.id, 'clap', { id: currentUser.id, name: currentUser.name });
-                              setToastMessage(`🎂👏 ¡Felicitación enviada a ${m.name}!`);
-                            }}
-                            className="btn-secondary text-xs py-1 px-2.5"
-                          >
-                            🎂 Felicitar 👏
-                          </button>
-                        </div>
+            const allBirthdays = members.filter((m) => m.birthdate && m.isPublic);
+            const filteredBirthdays = allBirthdays
+              .filter((m) => {
+                const matchesSearch =
+                  !birthdaySearch.trim() ||
+                  m.name.toLowerCase().includes(birthdaySearch.toLowerCase()) ||
+                  (m.discipline || '').toLowerCase().includes(birthdaySearch.toLowerCase());
+                const mMonth = (m.birthdate || '').slice(5, 7);
+                const currentMonthStr = String(new Date().getMonth() + 1).padStart(2, '0');
+                const matchesMonth =
+                  birthdayMonthFilter === 'all'
+                    ? true
+                    : birthdayMonthFilter === 'this_month'
+                    ? mMonth === currentMonthStr
+                    : mMonth === birthdayMonthFilter;
+                return matchesSearch && matchesMonth;
+              })
+              .sort((a, b) => (a.birthdate || '').slice(5).localeCompare((b.birthdate || '').slice(5)));
+
+            const calYear = new Date().getFullYear();
+            const daysInCalMonth = new Date(calYear, birthdayCalendarMonth + 1, 0).getDate();
+            const firstWeekday = (new Date(calYear, birthdayCalendarMonth, 1).getDay() + 6) % 7; // Mon=0..Sun=6
+            const calMonthStr = String(birthdayCalendarMonth + 1).padStart(2, '0');
+            const calMonthBirthdays = allBirthdays.filter((m) => {
+              const matchesSearch =
+                !birthdaySearch.trim() ||
+                m.name.toLowerCase().includes(birthdaySearch.toLowerCase()) ||
+                (m.discipline || '').toLowerCase().includes(birthdaySearch.toLowerCase());
+              return matchesSearch && (m.birthdate || '').slice(5, 7) === calMonthStr;
+            });
+
+            return (
+              <div className="space-y-6 animate-fade-in">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-white">🎂 Cumpleaños de la Comunidad</h1>
+                    <p className="text-gray-400 text-sm mt-1">Consulta las fechas (sin año) en calendario o lista y envía tu felicitación.</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-gray-900 p-1 rounded-xl border border-gray-800">
+                    <button
+                      type="button"
+                      onClick={() => setBirthdayView('calendar')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                        birthdayView === 'calendar' ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      📅 Calendario
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBirthdayView('list')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                        birthdayView === 'list' ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      📋 Lista
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filtros de Cumpleaños */}
+                <div className="glass-panel p-4 flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="text"
+                    value={birthdaySearch}
+                    onChange={(e) => setBirthdaySearch(e.target.value)}
+                    placeholder="🔍 Buscar por nombre o disciplina..."
+                    className="form-input text-xs flex-1"
+                  />
+                  {birthdayView === 'list' && (
+                    <select
+                      value={birthdayMonthFilter}
+                      onChange={(e) => setBirthdayMonthFilter(e.target.value)}
+                      className="form-input text-xs sm:w-52"
+                    >
+                      <option value="all">Todos los meses</option>
+                      <option value="this_month">🎂 Este mes ({monthNames[new Date().getMonth()]})</option>
+                      {monthNames.map((mn, idx) => (
+                        <option key={mn} value={String(idx + 1).padStart(2, '0')}>
+                          {mn}
+                        </option>
                       ))}
+                    </select>
+                  )}
+                </div>
+
+                {birthdayView === 'calendar' ? (
+                  <div className="glass-panel p-4 sm:p-6 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBirthdayCalendarMonth((prev) => (prev + 11) % 12)}
+                        className="btn-secondary text-xs py-1 px-3"
+                      >
+                        ◀ Anterior
+                      </button>
+                      <h2 className="font-heading font-bold text-lg text-white">
+                        📅 {monthNames[birthdayCalendarMonth]}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setBirthdayCalendarMonth((prev) => (prev + 1) % 12)}
+                        className="btn-secondary text-xs py-1 px-3"
+                      >
+                        Siguiente ▶
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-gray-400">
+                      {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((d) => (
+                        <div key={d} className="py-1">{d}</div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {Array.from({ length: firstWeekday }).map((_, i) => (
+                        <div key={`empty_${i}`} className="min-h-[68px] rounded-xl bg-gray-950/40 border border-gray-800/40" />
+                      ))}
+                      {Array.from({ length: daysInCalMonth }).map((_, idx) => {
+                        const day = idx + 1;
+                        const dayStr = String(day).padStart(2, '0');
+                        const dayMembers = calMonthBirthdays.filter((m) => (m.birthdate || '').slice(8, 10) === dayStr);
+                        const isToday =
+                          new Date().getMonth() === birthdayCalendarMonth && new Date().getDate() === day;
+                        return (
+                          <div
+                            key={day}
+                            className={`min-h-[68px] p-1.5 rounded-xl border flex flex-col gap-1 ${
+                              dayMembers.length > 0
+                                ? 'bg-pink-500/10 border-pink-500/40'
+                                : isToday
+                                ? 'bg-purple-500/10 border-purple-500/40'
+                                : 'bg-gray-900/70 border-gray-800'
+                            }`}
+                          >
+                            <span className={`text-[11px] font-bold ${dayMembers.length > 0 ? 'text-pink-300' : 'text-gray-400'}`}>
+                              {day} {dayMembers.length > 0 ? '🎂' : ''}
+                            </span>
+                            {dayMembers.map((dm) => (
+                              <div key={dm.id} className="text-[10px] leading-tight bg-gray-950/90 border border-pink-500/20 rounded-md px-1 py-0.5 flex items-center justify-between gap-1">
+                                <span className="text-white truncate">{dm.name.split(' ')[0]}</span>
+                                {dm.id !== currentUser.id && (
+                                  <button
+                                    type="button"
+                                    title={`Felicitar a ${dm.name}`}
+                                    onClick={async () => {
+                                      await dbService.nudgeMember(dm.id, 'clap', { id: currentUser.id, name: currentUser.name });
+                                      setToastMessage(`🎂👏 ¡Felicitación enviada a ${dm.name}!`);
+                                    }}
+                                    className="text-pink-300 hover:scale-110 transition shrink-0"
+                                  >
+                                    👏
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="glass-panel p-6 space-y-3">
+                    {filteredBirthdays.length === 0 ? (
+                      <p className="text-xs text-gray-500">No hay cumpleaños que coincidan con los filtros seleccionados.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {filteredBirthdays.map((m) => (
+                          <div key={m.id} className="p-3 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-semibold text-white">{m.name}</p>
+                              <p className="text-xs text-pink-300">🎈 {formatBirthdayNoYear(m.birthdate)}</p>
+                            </div>
+                            {m.id !== currentUser.id && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await dbService.nudgeMember(m.id, 'clap', { id: currentUser.id, name: currentUser.name });
+                                  setToastMessage(`🎂👏 ¡Felicitación enviada a ${m.name}!`);
+                                }}
+                                className="btn-secondary text-xs py-1 px-2.5"
+                              >
+                                🎂 Felicitar 👏
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </main>
       </div>
 

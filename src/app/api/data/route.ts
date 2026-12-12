@@ -280,11 +280,17 @@ export async function GET(request: Request) {
     }
 
     if (type === 'all' || type === 'sessions') {
-      const [sessRes, resRes] = await Promise.all([
+      const [sessRes, resRes, profsRes] = await Promise.all([
         supabase.from('sessions').select('*, groups(id, name)').order('start_time', { ascending: true }),
-        supabase.from('reservations').select('id, session_id, user_id, status, dance_role_used, profiles(id, full_name, email, avatar_url)'),
+        supabase.from('reservations').select('id, session_id, user_id, status, dance_role_used'),
+        supabase.from('profiles').select('id, full_name, email, avatar_url'),
       ]);
       if (sessRes.error) throw new Error(`sessions: ${sessRes.error.message}`);
+
+      const profilesById = new Map<string, any>();
+      for (const p of profsRes.data || []) {
+        profilesById.set(p.id, p);
+      }
 
       const resList = resRes.data || [];
       result.sessions = (sessRes.data || []).map((s: any) => {
@@ -295,16 +301,19 @@ export async function GET(request: Request) {
         const leaders = sRes.filter((r: any) => r.status === 'confirmed' && r.dance_role_used === 'leader').length;
         const followers = sRes.filter((r: any) => r.status === 'confirmed' && r.dance_role_used === 'follower').length;
 
-        const enrolledStudents = sRes.map((r: any) => ({
-          reservationId: r.id,
-          userId: r.user_id,
-          name: r.profiles?.full_name || 'Alumno',
-          email: r.profiles?.email || '',
-          avatarUrl: r.profiles?.avatar_url || '',
-          danceRole: r.dance_role_used || 'unspecified',
-          status: r.status,
-          attendance: gMeta.attendance[r.user_id] || 'pending',
-        }));
+        const enrolledStudents = sRes.map((r: any) => {
+          const prof = profilesById.get(r.user_id);
+          return {
+            reservationId: r.id,
+            userId: r.user_id,
+            name: prof?.full_name || prof?.email || 'Alumno',
+            email: prof?.email || '',
+            avatarUrl: prof?.avatar_url || '',
+            danceRole: r.dance_role_used || 'unspecified',
+            status: r.status,
+            attendance: gMeta.attendance[r.user_id] || 'pending',
+          };
+        });
 
         return {
           id: s.id,
