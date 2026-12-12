@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 
 export interface NotificationItem {
   id: string;
@@ -25,7 +25,7 @@ interface NotificationsModalProps {
   notifications: NotificationItem[];
   onMarkAllAsRead: () => void;
   onReturnToque?: (n: NotificationItem) => void;
-  onRespondLinkRequest?: (n: NotificationItem, accept: boolean) => void;
+  onRespondLinkRequest?: (n: NotificationItem, accept: boolean) => Promise<void> | void;
 }
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
@@ -36,6 +36,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onReturnToque,
   onRespondLinkRequest,
 }) => {
+  const [processingIds, setProcessingIds] = useState<Record<string, boolean>>({});
   if (!isOpen) return null;
 
   const getIcon = (type: string, emojiType?: string) => {
@@ -105,19 +106,35 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                         <span>↩️ Devolver {n.emojiType === 'clap' ? '👏' : '🔥'}</span>
                       </button>
                     )}
-                    {n.type === 'link_request' && n.schoolId && onRespondLinkRequest && (
+                    {n.type === 'link_request' && !n.read && n.schoolId && onRespondLinkRequest && (
                       <div className="mt-2 flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => onRespondLinkRequest(n, true)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition"
+                          disabled={!!processingIds[n.id]}
+                          onClick={async () => {
+                            setProcessingIds((prev) => ({ ...prev, [n.id]: true }));
+                            try {
+                              await onRespondLinkRequest(n, true);
+                            } finally {
+                              setProcessingIds((prev) => ({ ...prev, [n.id]: false }));
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-semibold transition"
                         >
-                          ✅ Aceptar
+                          {processingIds[n.id] ? 'Procesando...' : '✅ Aceptar'}
                         </button>
                         <button
                           type="button"
-                          onClick={() => onRespondLinkRequest(n, false)}
-                          className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/30 text-rose-200 text-[11px] font-semibold transition"
+                          disabled={!!processingIds[n.id]}
+                          onClick={async () => {
+                            setProcessingIds((prev) => ({ ...prev, [n.id]: true }));
+                            try {
+                              await onRespondLinkRequest(n, false);
+                            } finally {
+                              setProcessingIds((prev) => ({ ...prev, [n.id]: false }));
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 disabled:opacity-50 border border-rose-500/30 text-rose-200 text-[11px] font-semibold transition"
                         >
                           ❌ Rechazar
                         </button>

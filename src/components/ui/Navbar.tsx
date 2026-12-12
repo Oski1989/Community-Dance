@@ -82,19 +82,6 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="h-16 px-4 md:px-6 flex items-center justify-between gap-4">
         {/* Brand & Organization */}
         <div className="flex items-center gap-3">
-          {/* Mobile Hamburger Button */}
-          {onMobileMenuToggle && (
-            <button
-              onClick={onMobileMenuToggle}
-              className="md:hidden p-2 rounded-lg bg-gray-900 border border-gray-800 text-gray-300 hover:text-white"
-              aria-label="Abrir menú de gestión"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-          )}
-
           <div
             onClick={() => onTabChange && onTabChange('about')}
             className="flex items-center gap-2 cursor-pointer group"
@@ -243,27 +230,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
         </div>
-      </div>
-
-      {/* Horizontal Nav Links for Mobile Screens */}
-      <div className="md:hidden border-t border-gray-800/60 px-3 py-2 bg-slate-950/95 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {publicNavItems.map((item) => {
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => onTabChange && onTabChange(item.id)}
-              className={`px-3 py-1.5 rounded-xl font-medium text-xs transition flex items-center gap-1.5 shrink-0 ${
-                isActive
-                  ? 'bg-purple-600 text-white font-semibold shadow border border-purple-400/40'
-                  : 'text-gray-300 hover:text-white bg-white/5'
-              }`}
-            >
-              <span>{item.icon}</span>
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
       </div>
     </header>
   );

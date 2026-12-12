@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Navbar } from '@/components/ui/Navbar';
 import { Sidebar } from '@/components/ui/Sidebar';
 import { StatCard, Modal } from '@/components/ui/StatCard';
@@ -218,6 +218,8 @@ export default function HomePage() {
   const [newQuestLinkedId, setNewQuestLinkedId] = useState('');
   const [newQuestRewardType, setNewQuestRewardType] = useState<'points' | 'benefit' | 'both'>('points');
   const [newQuestBenefitText, setNewQuestBenefitText] = useState('');
+  const [newQuestStreakTarget, setNewQuestStreakTarget] = useState(0);
+  const [newQuestStreakScope, setNewQuestStreakScope] = useState<'any' | 'classes' | 'socials'>('any');
   const [newRewardTitle, setNewRewardTitle] = useState('');
   const [newRewardDesc, setNewRewardDesc] = useState('');
   const [newRewardCost, setNewRewardCost] = useState(50);
@@ -234,6 +236,7 @@ export default function HomePage() {
   const [newSessionTime, setNewSessionTime] = useState('Mar, Jue · 19:30 - 20:30');
   const [newSessionCapacity, setNewSessionCapacity] = useState(20);
   const [newSessionSchoolId, setNewSessionSchoolId] = useState('');
+  const [newSessionListPublic, setNewSessionListPublic] = useState(true);
   const [newSessionTeacher1, setNewSessionTeacher1] = useState('');
   const [newSessionTeacher2, setNewSessionTeacher2] = useState('');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -249,8 +252,18 @@ export default function HomePage() {
   const [newEventPrice, setNewEventPrice] = useState('10 € (Incluye consumición)');
   const [newEventDescription, setNewEventDescription] = useState('Fiesta social SBK abierta para todos los niveles.');
   const [newEventFlyerUrl, setNewEventFlyerUrl] = useState('');
+  const [newEventListPublic, setNewEventListPublic] = useState(true);
   const [editingSocialEventId, setEditingSocialEventId] = useState<string | null>(null);
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+
+  // 6b. Password change & QR camera scanner & link action lock
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [isQrCameraActive, setIsQrCameraActive] = useState(false);
+  const [qrScannerError, setQrScannerError] = useState('');
+  const qrVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [respondingLinkIds, setRespondingLinkIds] = useState<Record<string, boolean>>({});
 
   // 7. School creation & linking
   const [newSchoolName, setNewSchoolName] = useState('');
@@ -899,8 +912,11 @@ export default function HomePage() {
 
     const daysText = newSessionDays.length > 0 ? newSessionDays.join(', ') : 'Todos los días';
     const formattedTime = `${daysText} · ${newSessionStartTime} - ${newSessionEndTime}`;
-    const targetSchoolId = newSessionSchoolId || myOwnedSchool?.id || '';
-    const targetSchoolName = schools.find((s) => s.id === targetSchoolId)?.name || myOwnedSchool?.name || '';
+    const myLinkedSchool = currentUser?.id
+      ? schools.find((s) => s.linkedTeacherIds.includes(currentUser.id!))
+      : undefined;
+    const targetSchoolId = newSessionSchoolId || myOwnedSchool?.id || myLinkedSchool?.id || '';
+    const targetSchoolName = schools.find((s) => s.id === targetSchoolId)?.name || myOwnedSchool?.name || myLinkedSchool?.name || '';
 
     try {
       const { teacherIds, teacherNames } = resolveTeachers(newSessionTeacher1, newSessionTeacher2);
@@ -911,6 +927,9 @@ export default function HomePage() {
           capacity: Number(newSessionCapacity) || 20,
           teacherIds,
           teacherNames,
+          schoolId: targetSchoolId,
+          schoolName: targetSchoolName,
+          isListPublic: newSessionListPublic,
         });
         const refreshed = await dbService.getSessions();
         setSessions(refreshed);
@@ -924,6 +943,7 @@ export default function HomePage() {
           teacherNames,
           schoolId: targetSchoolId,
           schoolName: targetSchoolName,
+          isListPublic: newSessionListPublic,
           creatorId: currentUser?.id || '',
           creatorRole: currentUser?.role || 'student',
         });
@@ -935,6 +955,7 @@ export default function HomePage() {
       setNewSessionTeacher1('');
       setNewSessionTeacher2('');
       setNewSessionSchoolId('');
+      setNewSessionListPublic(true);
       setEditingSessionId(null);
       setIsModalOpen(false);
     } catch (err: any) {
@@ -969,6 +990,8 @@ export default function HomePage() {
         linkedName,
         rewardType: newQuestRewardType,
         benefitText: newQuestBenefitText,
+        streakTarget: newQuestStreakTarget > 0 ? Number(newQuestStreakTarget) : 0,
+        streakScope: newQuestStreakScope,
       });
 
       setQuests((prev) => [created, ...prev]);
@@ -976,6 +999,8 @@ export default function HomePage() {
       setNewQuestLinkedType('none');
       setNewQuestLinkedId('');
       setNewQuestBenefitText('');
+      setNewQuestStreakTarget(0);
+      setNewQuestStreakScope('any');
       setIsModalOpen(false);
       setToastMessage(`🏆 Reto "${created.title}" guardado en Supabase.`);
     } catch (err: any) {
@@ -1040,10 +1065,16 @@ export default function HomePage() {
       setMembers((prev) =>
         prev.map((m) => (m.id === currentUser.id ? { ...m, rankingPoints: res.totalRankingPoints } : m))
       );
-      const [refSess, refEv] = await Promise.all([dbService.getSessions(), dbService.getSocialEvents()]);
+      const [refSess, refEv, refQuests] = await Promise.all([
+        dbService.getSessions(),
+        dbService.getSocialEvents(),
+        dbService.getQuests(),
+      ]);
       setSessions(refSess);
       setSocialEvents(refEv);
+      setQuests(refQuests);
       setIsCheckinModalOpen(false);
+      setIsQrCameraActive(false);
       setCheckinCodeInput('');
       const questNote = res.completedQuests?.length ? ` · 🏆 Reto completado: ${res.completedQuests.join(', ')}` : '';
       setToastMessage(
@@ -1051,6 +1082,99 @@ export default function HomePage() {
       );
     } catch (err: any) {
       setToastMessage(`❌ ${err.message}`);
+    }
+  };
+
+  useEffect(() => {
+    if (!isCheckinModalOpen || !isQrCameraActive) return;
+    let stream: MediaStream | null = null;
+    let rafId = 0;
+    let cancelled = false;
+
+    const startScanner = async () => {
+      setQrScannerError('');
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setQrScannerError('Tu navegador no permite abrir la cámara aquí. Usa el código manual o la cámara nativa del móvil.');
+          setIsQrCameraActive(false);
+          return;
+        }
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (qrVideoRef.current) {
+          qrVideoRef.current.srcObject = stream;
+          await qrVideoRef.current.play();
+        }
+        const Detector = (window as any).BarcodeDetector;
+        if (!Detector) {
+          setQrScannerError('Cámara abierta, pero este navegador no soporta lectura automática de QR. Escribe el código manualmente o usa la cámara nativa.');
+          return;
+        }
+        const detector = new Detector({ formats: ['qr_code'] });
+        const scanLoop = async () => {
+          if (cancelled || !qrVideoRef.current) return;
+          try {
+            const barcodes = await detector.detect(qrVideoRef.current);
+            if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+              const raw = String(barcodes[0].rawValue);
+              let extracted = raw.trim();
+              try {
+                const u = new URL(raw);
+                const paramCode = u.searchParams.get('checkin');
+                if (paramCode) extracted = paramCode;
+              } catch {
+                // raw code directly
+              }
+              setCheckinCodeInput(extracted.toUpperCase());
+              setIsQrCameraActive(false);
+              setToastMessage(`📷 QR detectado: ${extracted.toUpperCase()}. Pulsa "Validar Entrada".`);
+              return;
+            }
+          } catch {
+            // ignore frame detection errors
+          }
+          rafId = requestAnimationFrame(scanLoop);
+        };
+        rafId = requestAnimationFrame(scanLoop);
+      } catch {
+        setQrScannerError('No se pudo acceder a la cámara. Comprueba los permisos o introduce el código manual.');
+        setIsQrCameraActive(false);
+      }
+    };
+
+    startScanner();
+
+    return () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [isCheckinModalOpen, isQrCameraActive]);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!requireAuth()) return;
+    if (newPasswordInput.length < 6) {
+      setToastMessage('⚠️ La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      setToastMessage('⚠️ Las contraseñas no coinciden.');
+      return;
+    }
+    setIsChangingPassword(true);
+    try {
+      await dbService.changePassword(newPasswordInput);
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      setToastMessage('🔒 Contraseña actualizada correctamente.');
+    } catch (err: any) {
+      setToastMessage(`❌ ${err.message || 'No se pudo cambiar la contraseña.'}`);
+    } finally {
+      setIsChangingPassword(false);
     }
   };
 
@@ -1072,11 +1196,21 @@ export default function HomePage() {
           price: newEventPrice,
           description: newEventDescription,
           flyerUrl: newEventFlyerUrl,
+          isListPublic: newEventListPublic,
         });
         setSocialEvents((prev) =>
           prev.map((ev) =>
             ev.id === editingSocialEventId
-              ? { ...ev, title: newEventTitle, date: formattedEventDate, location: newEventLocation, price: newEventPrice, description: newEventDescription, flyerUrl: newEventFlyerUrl }
+              ? {
+                  ...ev,
+                  title: newEventTitle,
+                  date: formattedEventDate,
+                  location: newEventLocation,
+                  price: newEventPrice,
+                  description: newEventDescription,
+                  flyerUrl: newEventFlyerUrl,
+                  isListPublic: newEventListPublic,
+                }
               : ev
           )
         );
@@ -1095,6 +1229,7 @@ export default function HomePage() {
           flyerUrl: newEventFlyerUrl,
           schoolId: myOwnedSchool?.id || '',
           schoolName: myOwnedSchool?.name || '',
+          isListPublic: newEventListPublic,
         });
         setSocialEvents((prev) => [created, ...prev]);
         setToastMessage(`🎉 Evento Social "${created.title}" guardado en Supabase.`);
@@ -1102,6 +1237,7 @@ export default function HomePage() {
 
       setNewEventTitle('');
       setNewEventFlyerUrl('');
+      setNewEventListPublic(true);
       setEditingSocialEventId(null);
       setIsModalOpen(false);
     } catch (err: any) {
@@ -1558,6 +1694,98 @@ export default function HomePage() {
                   </div>
                 </div>
               </div>
+
+              {/* Mis Clases Inscritas */}
+              {currentUser?.role === 'student' && (
+                <div className="glass-panel p-6 space-y-4">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h2 className="font-heading font-bold text-lg text-white">💃 Mis Clases Inscritas</h2>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('programs')}
+                      className="btn-secondary text-xs py-1 px-3"
+                    >
+                      Ver todas las clases
+                    </button>
+                  </div>
+                  {(() => {
+                    const myClasses = sessions.filter((s) =>
+                      (s.enrolledStudents || []).some((st) => st.userId === currentUser.id)
+                    );
+                    if (myClasses.length === 0) {
+                      return (
+                        <p className="text-xs text-gray-400">
+                          Aún no estás inscrito en ninguna clase. Ve a <strong className="text-white">Cursos / Clases</strong> para apuntarte.
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {myClasses.map((sess) => {
+                          const myEntry = (sess.enrolledStudents || []).find((st) => st.userId === currentUser.id);
+                          return (
+                            <div key={sess.id} className="p-3.5 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold text-white truncate">{sess.name}</p>
+                                <p className="text-[11px] text-purple-300">{sess.time}</p>
+                                {sess.schoolName && <p className="text-[11px] text-gray-400">🏛️ {sess.schoolName}</p>}
+                                <span className={`inline-block mt-1 text-[10px] font-semibold px-2 py-0.5 rounded-md ${myEntry?.status === 'waitlist' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                                  {myEntry?.status === 'waitlist' ? '⏳ En espera' : '✅ Inscrito'}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleReserve(sess.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold shrink-0 transition"
+                              >
+                                Desinscribirme
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* Cambiar Contraseña */}
+              <div className="glass-panel p-6 space-y-4">
+                <h2 className="font-heading font-bold text-lg text-white">🔒 Seguridad y Contraseña</h2>
+                <form onSubmit={handleChangePassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-300 mb-1">Nueva Contraseña</label>
+                    <input
+                      type="password"
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      placeholder="Mínimo 6 caracteres"
+                      minLength={6}
+                      required
+                      className="form-input text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-300 mb-1">Repetir Contraseña</label>
+                    <input
+                      type="password"
+                      value={confirmPasswordInput}
+                      onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                      placeholder="Repite la nueva contraseña"
+                      minLength={6}
+                      required
+                      className="form-input text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isChangingPassword}
+                    className="btn-primary text-xs justify-center py-2.5 disabled:opacity-50"
+                  >
+                    {isChangingPassword ? 'Guardando...' : 'Actualizar Contraseña'}
+                  </button>
+                </form>
+              </div>
             </div>
           )}
 
@@ -1917,22 +2145,36 @@ export default function HomePage() {
                                   <div className="flex gap-2">
                                     <button
                                       type="button"
+                                      disabled={!!respondingLinkIds[req.id]}
                                       onClick={async () => {
-                                        await dbService.respondSchoolLink({ schoolId: myOwnedSchool.id, requestId: req.id, teacherId: req.teacherId, accept: true });
-                                        setSchools(await dbService.getSchools());
-                                        setToastMessage('✅ Profesor vinculado a tu escuela.');
+                                        setRespondingLinkIds((prev) => ({ ...prev, [req.id]: true }));
+                                        try {
+                                          await dbService.respondSchoolLink({ schoolId: myOwnedSchool.id, requestId: req.id, teacherId: req.teacherId, accept: true });
+                                          setSchools(await dbService.getSchools());
+                                          if (currentUser?.id) setNotifications(await dbService.getNotifications(currentUser.id));
+                                          setToastMessage('✅ Profesor vinculado a tu escuela.');
+                                        } finally {
+                                          setRespondingLinkIds((prev) => ({ ...prev, [req.id]: false }));
+                                        }
                                       }}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 disabled:opacity-50 text-white text-xs font-semibold"
                                     >
-                                      ✅ Aceptar
+                                      {respondingLinkIds[req.id] ? 'Procesando...' : '✅ Aceptar'}
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={!!respondingLinkIds[req.id]}
                                       onClick={async () => {
-                                        await dbService.respondSchoolLink({ schoolId: myOwnedSchool.id, requestId: req.id, teacherId: req.teacherId, accept: false });
-                                        setSchools(await dbService.getSchools());
+                                        setRespondingLinkIds((prev) => ({ ...prev, [req.id]: true }));
+                                        try {
+                                          await dbService.respondSchoolLink({ schoolId: myOwnedSchool.id, requestId: req.id, teacherId: req.teacherId, accept: false });
+                                          setSchools(await dbService.getSchools());
+                                          if (currentUser?.id) setNotifications(await dbService.getNotifications(currentUser.id));
+                                        } finally {
+                                          setRespondingLinkIds((prev) => ({ ...prev, [req.id]: false }));
+                                        }
                                       }}
-                                      className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-xs font-semibold"
+                                      className="px-2.5 py-1 rounded-lg bg-rose-500/20 disabled:opacity-50 text-rose-300 text-xs font-semibold"
                                     >
                                       ❌ Rechazar
                                     </button>
@@ -1968,22 +2210,36 @@ export default function HomePage() {
                             <div className="flex gap-2">
                               <button
                                 type="button"
+                                disabled={!!respondingLinkIds[pendingReq.id]}
                                 onClick={async () => {
-                                  await dbService.respondSchoolLink({ schoolId: sch.id, requestId: pendingReq.id, teacherId: currentUser.id!, accept: true });
-                                  setSchools(await dbService.getSchools());
-                                  setToastMessage(`✅ Vinculado a ${sch.name}.`);
+                                  setRespondingLinkIds((prev) => ({ ...prev, [pendingReq.id]: true }));
+                                  try {
+                                    await dbService.respondSchoolLink({ schoolId: sch.id, requestId: pendingReq.id, teacherId: currentUser.id!, accept: true });
+                                    setSchools(await dbService.getSchools());
+                                    if (currentUser?.id) setNotifications(await dbService.getNotifications(currentUser.id));
+                                    setToastMessage(`✅ Vinculado a ${sch.name}.`);
+                                  } finally {
+                                    setRespondingLinkIds((prev) => ({ ...prev, [pendingReq.id]: false }));
+                                  }
                                 }}
-                                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 disabled:opacity-50 text-white text-xs font-semibold"
                               >
-                                ✅ Aceptar Invitación
+                                {respondingLinkIds[pendingReq.id] ? 'Procesando...' : '✅ Aceptar Invitación'}
                               </button>
                               <button
                                 type="button"
+                                disabled={!!respondingLinkIds[pendingReq.id]}
                                 onClick={async () => {
-                                  await dbService.respondSchoolLink({ schoolId: sch.id, requestId: pendingReq.id, teacherId: currentUser.id!, accept: false });
-                                  setSchools(await dbService.getSchools());
+                                  setRespondingLinkIds((prev) => ({ ...prev, [pendingReq.id]: true }));
+                                  try {
+                                    await dbService.respondSchoolLink({ schoolId: sch.id, requestId: pendingReq.id, teacherId: currentUser.id!, accept: false });
+                                    setSchools(await dbService.getSchools());
+                                    if (currentUser?.id) setNotifications(await dbService.getNotifications(currentUser.id));
+                                  } finally {
+                                    setRespondingLinkIds((prev) => ({ ...prev, [pendingReq.id]: false }));
+                                  }
                                 }}
-                                className="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-xs font-semibold"
+                                className="px-3 py-1.5 rounded-lg bg-rose-500/20 disabled:opacity-50 text-rose-300 text-xs font-semibold"
                               >
                                 ❌ Rechazar
                               </button>
@@ -2363,14 +2619,37 @@ export default function HomePage() {
                           currentUser.role === 'reception' ||
                           canEditSession(sess));
                       const enrolled = sess.enrolledStudents || [];
+                      const myEnrollment = currentUser?.id
+                        ? enrolled.find((stu) => stu.userId === currentUser.id)
+                        : undefined;
+                      const canSeeList = Boolean(canPassAttendance || sess.isListPublic !== false);
                       return (
                         <div key={sess.id} className="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
                           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                             <div>
                               <div className="flex items-center gap-2 flex-wrap mb-1">
                                 <span className="badge badge-purple">{sess.time}</span>
+                                {sess.schoolName && <span className="badge badge-cyan">🏛️ {sess.schoolName}</span>}
                                 <span className="text-xs text-gray-400">Aforo: {sess.capacity} plazas</span>
                                 {sess.waitlist > 0 && <span className="badge badge-amber">Lista de espera: {sess.waitlist}</span>}
+                                {currentUser?.role === 'student' && (
+                                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                    myEnrollment
+                                      ? myEnrollment.status === 'waitlist'
+                                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-gray-800 text-gray-400 border border-gray-700'
+                                  }`}>
+                                    {myEnrollment
+                                      ? myEnrollment.status === 'waitlist'
+                                        ? '⏳ En espera'
+                                        : '✅ Inscrito'
+                                      : 'No inscrito'}
+                                  </span>
+                                )}
+                                {sess.isListPublic === false && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded-md bg-gray-800 text-gray-400">🔒 Lista privada</span>
+                                )}
                               </div>
                               <h3 className="font-bold text-white text-base">{sess.name}</h3>
                               {sess.teacherNames && sess.teacherNames.length > 0 && (
@@ -2388,9 +2667,11 @@ export default function HomePage() {
                               {(!currentUser || currentUser.role === 'student') ? (
                                 <button
                                   onClick={() => handleReserve(sess.id)}
-                                  className="btn-primary text-xs"
+                                  className={myEnrollment
+                                    ? 'px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-xs font-semibold transition'
+                                    : 'btn-primary text-xs'}
                                 >
-                                  Inscribirse
+                                  {myEnrollment ? 'Desinscribirse' : 'Inscribirse'}
                                 </button>
                               ) : (
                                 <span className="text-[11px] px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-gray-400">
@@ -2399,27 +2680,28 @@ export default function HomePage() {
                               )}
 
                               {canPassAttendance && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setQrDoorModal({
-                                        title: `QR Entrada: ${sess.name}`,
-                                        code: sess.checkinCode || `CL-${sess.id.slice(0, 6).toUpperCase()}`,
-                                      })
-                                    }
-                                    className="btn-secondary text-xs py-1 px-2.5"
-                                  >
-                                    📱 QR Puerta
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setExpandedSessionId(isExpanded ? null : sess.id)}
-                                    className="btn-secondary text-xs py-1 px-2.5"
-                                  >
-                                    📋 Lista ({enrolled.length})
-                                  </button>
-                                </>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQrDoorModal({
+                                      title: `QR Entrada: ${sess.name}`,
+                                      code: sess.checkinCode || `CL-${sess.id.slice(0, 6).toUpperCase()}`,
+                                    })
+                                  }
+                                  className="btn-secondary text-xs py-1 px-2.5"
+                                >
+                                  📱 QR Puerta
+                                </button>
+                              )}
+
+                              {canSeeList && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedSessionId(isExpanded ? null : sess.id)}
+                                  className="btn-secondary text-xs py-1 px-2.5"
+                                >
+                                  📋 Lista ({enrolled.length})
+                                </button>
                               )}
 
                               {canEditSession(sess) && (
@@ -2431,6 +2713,8 @@ export default function HomePage() {
                                       setNewSessionName(sess.name);
                                       setNewSessionTime(sess.time);
                                       setNewSessionCapacity(sess.capacity);
+                                      setNewSessionSchoolId(sess.schoolId || '');
+                                      setNewSessionListPublic(sess.isListPublic !== false);
                                       setNewSessionTeacher1(sess.teacherIds?.[0] || '');
                                       setNewSessionTeacher2(sess.teacherIds?.[1] || '');
                                       setModalType('session');
@@ -2462,10 +2746,10 @@ export default function HomePage() {
                           </div>
 
                           {/* Enrolled Students & Attendance List */}
-                          {isExpanded && canPassAttendance && (
+                          {isExpanded && canSeeList && (
                             <div className="pt-3 border-t border-gray-800 space-y-2">
                               <p className="text-xs font-semibold text-purple-300">
-                                📋 Alumnos inscritos — Tomar Lista:
+                                {canPassAttendance ? '📋 Alumnos inscritos — Tomar Lista:' : '📋 Alumnos inscritos en esta clase:'}
                               </p>
                               {enrolled.length === 0 ? (
                                 <p className="text-xs text-gray-500 italic">Aún no hay alumnos inscritos en esta clase.</p>
@@ -2482,7 +2766,8 @@ export default function HomePage() {
                                           {stu.danceRole === 'leader' ? 'Leader' : stu.danceRole === 'follower' ? 'Follower' : 'Ambos'} • {stu.status === 'waitlist' ? 'Espera' : 'Confirmado'}
                                         </p>
                                       </div>
-                                      <div className="flex items-center gap-1 shrink-0">
+                                      {canPassAttendance && (
+                                        <div className="flex items-center gap-1 shrink-0">
                                         <button
                                           type="button"
                                           onClick={async () => {
@@ -2560,6 +2845,7 @@ export default function HomePage() {
                                           </select>
                                         )}
                                       </div>
+                                      )}
                                     </div>
                                   ))}
                                 </div>
@@ -2676,6 +2962,12 @@ export default function HomePage() {
                               )}
                               {q.benefitText && (
                                 <span className="badge badge-emerald">🎁 {q.benefitText}</span>
+                              )}
+                              {q.streakTarget && q.streakTarget > 0 && (
+                                <span className="badge badge-amber">
+                                  🔥 Racha: {currentUser?.id ? (q.streakProgress?.[currentUser.id]?.length || 0) : 0}/{q.streakTarget}{' '}
+                                  ({q.streakScope === 'classes' ? 'Clases' : q.streakScope === 'socials' ? 'Sociales' : 'Clases/Sociales'})
+                                </span>
                               )}
                             </div>
                             <h3 className="font-semibold text-white text-base">{q.title}</h3>
@@ -3352,46 +3644,54 @@ export default function HomePage() {
 
                         <div className="pt-4 mt-4 border-t border-gray-800 flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!requireAuth()) return;
-                                const res = await dbService.nudgeMember(m.id, 'fire', {
-                                  id: currentUser?.id,
-                                  name: currentUser?.name,
-                                });
-                                if (res) {
-                                  setMembers((prev) =>
-                                    prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
-                                  );
-                                  setToastMessage(`🔥 ¡Enviaste fuego a ${m.name}!`);
-                                }
-                              }}
-                              title="Enviar fuego"
-                              className="px-2 py-1 rounded-lg bg-orange-500/15 hover:bg-orange-500/30 border border-orange-500/30 text-orange-300 text-[11px] font-semibold transition"
-                            >
-                              🔥 {m.fires || 0}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!requireAuth()) return;
-                                const res = await dbService.nudgeMember(m.id, 'clap', {
-                                  id: currentUser?.id,
-                                  name: currentUser?.name,
-                                });
-                                if (res) {
-                                  setMembers((prev) =>
-                                    prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
-                                  );
-                                  setToastMessage(`👏 ¡Aplaudiste a ${m.name}!`);
-                                }
-                              }}
-                              title="Enviar aplauso"
-                              className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition"
-                            >
-                              👏 {m.claps || 0}
-                            </button>
+                            {m.id === currentUser?.id ? (
+                              <span className="text-[11px] text-purple-300 font-semibold px-2 py-1 rounded-lg bg-purple-500/10 border border-purple-500/20">
+                                ✨ Tu perfil (🔥 {m.fires || 0} · 👏 {m.claps || 0})
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!requireAuth()) return;
+                                    const res = await dbService.nudgeMember(m.id, 'fire', {
+                                      id: currentUser?.id,
+                                      name: currentUser?.name,
+                                    });
+                                    if (res) {
+                                      setMembers((prev) =>
+                                        prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
+                                      );
+                                      setToastMessage(`🔥 ¡Enviaste fuego a ${m.name}!`);
+                                    }
+                                  }}
+                                  title="Enviar fuego"
+                                  className="px-2 py-1 rounded-lg bg-orange-500/15 hover:bg-orange-500/30 border border-orange-500/30 text-orange-300 text-[11px] font-semibold transition"
+                                >
+                                  🔥 {m.fires || 0}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!requireAuth()) return;
+                                    const res = await dbService.nudgeMember(m.id, 'clap', {
+                                      id: currentUser?.id,
+                                      name: currentUser?.name,
+                                    });
+                                    if (res) {
+                                      setMembers((prev) =>
+                                        prev.map((x) => (x.id === m.id ? { ...x, fires: res.fires, claps: res.claps } : x))
+                                      );
+                                      setToastMessage(`👏 ¡Aplaudiste a ${m.name}!`);
+                                    }
+                                  }}
+                                  title="Enviar aplauso"
+                                  className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition"
+                                >
+                                  👏 {m.claps || 0}
+                                </button>
+                              </>
+                            )}
                           </div>
                           <button
                             onClick={() => setSelectedMemberProfile(m)}
@@ -3462,8 +3762,12 @@ export default function HomePage() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   {socialEvents.map((soc) => {
                     const attendees = soc.attendees || [];
-                    const isAttending = currentUser?.id ? attendees.some((a) => a.userId === currentUser.id) : false;
+                    const myRsvp = currentUser?.id ? attendees.find((a) => a.userId === currentUser.id) : undefined;
+                    const myRsvpStatus = myRsvp ? (myRsvp.rsvpStatus || 'going') : 'not_going';
                     const isEventExpanded = expandedEventId === soc.id;
+                    const canSeeSocialList = Boolean(canEditSocialEvent(soc) || soc.isListPublic !== false);
+                    const goingCount = attendees.filter((a) => (a.rsvpStatus || 'going') === 'going').length;
+                    const maybeCount = attendees.filter((a) => a.rsvpStatus === 'maybe').length;
                     const leadersCount = attendees.filter((a) => a.danceRole === 'leader').length;
                     const followersCount = attendees.filter((a) => a.danceRole === 'follower').length;
 
@@ -3497,21 +3801,27 @@ export default function HomePage() {
                           <p className="text-xs font-semibold text-purple-300 mb-1">🗓️ {soc.date}</p>
                           <p className="text-xs text-gray-400 mb-2">📍 {soc.location}</p>
                           <p className="text-[11px] text-cyan-300 mb-2">
-                            👥 Asisten: <strong>{attendees.length}</strong> ({leadersCount} Leaders · {followersCount} Followers)
+                            👥 Asisten: <strong>{goingCount}</strong>{maybeCount > 0 ? ` · 🤔 Probables: ${maybeCount}` : ''} ({leadersCount} Leaders · {followersCount} Followers)
+                            {soc.isListPublic === false && <span className="ml-2 text-gray-400">🔒 Lista privada</span>}
                           </p>
                           <p className="text-xs text-gray-300 bg-gray-950 p-3 rounded-xl border border-gray-800 leading-relaxed mb-3">
                             {soc.description}
                           </p>
 
-                          {isEventExpanded && (
+                          {isEventExpanded && canSeeSocialList && (
                             <div className="mb-3 p-3 rounded-xl bg-gray-950 border border-gray-800 space-y-2 max-h-48 overflow-y-auto">
-                              <p className="text-[11px] font-bold text-purple-300">👥 Personas que asisten:</p>
+                              <p className="text-[11px] font-bold text-purple-300">👥 Personas apuntadas:</p>
                               {attendees.length === 0 ? (
                                 <p className="text-[11px] text-gray-500 italic">Sé el primero en apuntarte.</p>
                               ) : (
                                 attendees.map((att) => (
                                   <div key={att.userId} className="flex items-center justify-between gap-2 text-xs">
-                                    <span className="text-white truncate">{att.name}</span>
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span className="text-white truncate">{att.name}</span>
+                                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${att.rsvpStatus === 'maybe' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                                        {att.rsvpStatus === 'maybe' ? '🤔 Probable' : '✅ Asistirá'}
+                                      </span>
+                                    </div>
                                     <div className="flex items-center gap-1 shrink-0">
                                       <span className="text-[10px] text-gray-400">{att.danceRole === 'leader' ? 'Leader' : att.danceRole === 'follower' ? 'Follower' : 'Ambos'}</span>
                                       {canEditSocialEvent(soc) && (
@@ -3540,13 +3850,15 @@ export default function HomePage() {
                         <div className="pt-4 border-t border-gray-800 flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-[11px] text-gray-400">Org: {soc.organizer}</span>
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedEventId(isEventExpanded ? null : soc.id)}
-                              className="btn-secondary text-[11px] py-1 px-2"
-                            >
-                              👥 Quién va ({attendees.length})
-                            </button>
+                            {canSeeSocialList && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedEventId(isEventExpanded ? null : soc.id)}
+                                className="btn-secondary text-[11px] py-1 px-2"
+                              >
+                                👥 Quién va ({attendees.length})
+                              </button>
+                            )}
                             {canEditSocialEvent(soc) && (
                               <>
                                 <button
@@ -3583,6 +3895,7 @@ export default function HomePage() {
                                     setNewEventPrice(soc.price);
                                     setNewEventDescription(soc.description);
                                     setNewEventFlyerUrl(soc.flyerUrl || '');
+                                    setNewEventListPublic(soc.isListPublic !== false);
                                     setModalType('social_event');
                                     setIsModalOpen(true);
                                   }}
@@ -3605,6 +3918,7 @@ export default function HomePage() {
                               </>
                             )}
                             <button
+                              type="button"
                               onClick={async () => {
                                 if (!requireAuth() || !currentUser?.id) return;
                                 const res = await dbService.rsvpSocialEvent({
@@ -3613,16 +3927,69 @@ export default function HomePage() {
                                   name: currentUser.name,
                                   avatarUrl: currentUser.avatarUrl,
                                   danceRole: currentUser.danceRole,
+                                  rsvpStatus: 'going',
                                 });
                                 setSocialEvents((prev) =>
                                   prev.map((e) => (e.id === soc.id ? { ...e, attendees: res.attendees } : e))
                                 );
-                                setToastMessage(res.joined ? `🎉 ¡Asistencia confirmada para "${soc.title}"!` : `Has cancelado tu asistencia a "${soc.title}".`);
+                                setToastMessage(`✅ Confirmado: Asistirás a "${soc.title}".`);
                               }}
-                              className={`${isAttending ? 'btn-secondary border-emerald-500/40 text-emerald-300' : 'btn-primary'} text-xs py-1.5 px-3`}
+                              className={`text-xs py-1 px-2.5 rounded-xl font-semibold transition border ${
+                                myRsvpStatus === 'going'
+                                  ? 'bg-emerald-600 text-white border-emerald-400'
+                                  : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                              }`}
                             >
-                              {isAttending ? '✅ Apuntado' : 'Asistir al Social'}
+                              ✅ Asistiré
                             </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!requireAuth() || !currentUser?.id) return;
+                                const res = await dbService.rsvpSocialEvent({
+                                  eventId: soc.id,
+                                  userId: currentUser.id,
+                                  name: currentUser.name,
+                                  avatarUrl: currentUser.avatarUrl,
+                                  danceRole: currentUser.danceRole,
+                                  rsvpStatus: 'maybe',
+                                });
+                                setSocialEvents((prev) =>
+                                  prev.map((e) => (e.id === soc.id ? { ...e, attendees: res.attendees } : e))
+                                );
+                                setToastMessage(`🤔 Marcado como "Es probable" en "${soc.title}".`);
+                              }}
+                              className={`text-xs py-1 px-2.5 rounded-xl font-semibold transition border ${
+                                myRsvpStatus === 'maybe'
+                                  ? 'bg-amber-600 text-white border-amber-400'
+                                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
+                              }`}
+                            >
+                              🤔 Es probable
+                            </button>
+                            {myRsvpStatus !== 'not_going' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!requireAuth() || !currentUser?.id) return;
+                                  const res = await dbService.rsvpSocialEvent({
+                                    eventId: soc.id,
+                                    userId: currentUser.id,
+                                    name: currentUser.name,
+                                    avatarUrl: currentUser.avatarUrl,
+                                    danceRole: currentUser.danceRole,
+                                    rsvpStatus: 'not_going',
+                                  });
+                                  setSocialEvents((prev) =>
+                                    prev.map((e) => (e.id === soc.id ? { ...e, attendees: res.attendees } : e))
+                                  );
+                                  setToastMessage(`Has cancelado tu asistencia a "${soc.title}".`);
+                                }}
+                                className="text-xs py-1 px-2 rounded-xl font-semibold bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 transition"
+                              >
+                                ❌ No iré
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -3773,6 +4140,13 @@ export default function HomePage() {
         }}
         onRespondLinkRequest={async (n, accept) => {
           if (!n.schoolId || !n.teacherId) return;
+          setNotifications((prev) =>
+            prev.map((item) =>
+              item.id === n.id || (item.type === 'link_request' && item.schoolId === n.schoolId && item.teacherId === n.teacherId)
+                ? { ...item, read: true }
+                : item
+            )
+          );
           await dbService.respondSchoolLink({
             schoolId: n.schoolId,
             requestId: n.requestId,
@@ -3780,6 +4154,9 @@ export default function HomePage() {
             accept,
           });
           setSchools(await dbService.getSchools());
+          if (currentUser?.id) {
+            setNotifications(await dbService.getNotifications(currentUser.id));
+          }
           setToastMessage(accept ? `✅ Vinculación con ${n.schoolName || 'la escuela'} aceptada.` : '❌ Solicitud rechazada.');
         }}
       />
@@ -4225,6 +4602,18 @@ export default function HomePage() {
                 </select>
               </div>
             </div>
+            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-gray-900 border border-gray-800">
+              <input
+                id="session-list-public"
+                type="checkbox"
+                checked={newSessionListPublic}
+                onChange={(e) => setNewSessionListPublic(e.target.checked)}
+                className="rounded border-gray-700 bg-gray-950 text-purple-600 focus:ring-purple-500"
+              />
+              <label htmlFor="session-list-public" className="text-xs text-gray-300 cursor-pointer">
+                Lista de inscritos pública (los alumnos pueden ver los nombres de quién va)
+              </label>
+            </div>
             <div className="flex justify-end gap-3 pt-2">
               <button type="button" onClick={() => { setIsModalOpen(false); setEditingSessionId(null); }} className="btn-secondary text-xs">Cancelar</button>
               <button type="submit" className="btn-primary text-xs">{editingSessionId ? 'Guardar Cambios' : 'Programar Clase en BD'}</button>
@@ -4321,6 +4710,36 @@ export default function HomePage() {
                 />
               </div>
             )}
+
+            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-amber-950/20 border border-amber-500/20">
+              <div>
+                <label className="block text-xs font-semibold text-amber-300 mb-1">🔥 Racha de Asistencia (Opcional)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={newQuestStreakTarget}
+                  onChange={(e) => setNewQuestStreakTarget(Number(e.target.value))}
+                  placeholder="0 = sin racha, ej: 5"
+                  className="form-input text-xs"
+                />
+                <span className="text-[10px] text-gray-400">0 = reto normal · Ej: 5 asistencias sin falta</span>
+              </div>
+              {newQuestStreakTarget > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-amber-300 mb-1">¿Dónde cuenta la racha?</label>
+                  <select
+                    value={newQuestStreakScope}
+                    onChange={(e) => setNewQuestStreakScope(e.target.value as any)}
+                    className="form-input text-xs"
+                  >
+                    <option value="any">Clases o Eventos Sociales</option>
+                    <option value="classes">Solo Clases</option>
+                    <option value="socials">Solo Eventos Sociales</option>
+                  </select>
+                </div>
+              )}
+            </div>
 
             <div className="flex justify-end gap-3 pt-2">
               <button type="button" onClick={() => setIsModalOpen(false)} className="btn-secondary text-xs">Cancelar</button>
@@ -4463,6 +4882,18 @@ export default function HomePage() {
                 placeholder="Detalles de la fiesta, DJ, talleres previos..."
                 className="form-input h-20 resize-none text-xs"
               ></textarea>
+            </div>
+            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-gray-900 border border-gray-800">
+              <input
+                id="event-list-public"
+                type="checkbox"
+                checked={newEventListPublic}
+                onChange={(e) => setNewEventListPublic(e.target.checked)}
+                className="rounded border-gray-700 bg-gray-950 text-purple-600 focus:ring-purple-500"
+              />
+              <label htmlFor="event-list-public" className="text-xs text-gray-300 cursor-pointer">
+                Lista de asistentes pública (visible para la comunidad)
+              </label>
             </div>
             <div className="flex justify-end gap-3 pt-2">
               <button type="button" onClick={() => setIsModalOpen(false)} className="btn-secondary text-xs">Cancelar</button>
@@ -4617,7 +5048,7 @@ export default function HomePage() {
                 </>
               )}
 
-              <div className="flex justify-end gap-3 pt-2">
+            <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={() => setIsModalOpen(false)} className="btn-secondary text-xs">Cancelar</button>
                 <button type="submit" className="btn-primary text-xs">
                   {memberCreateMode === 'direct' ? '💾 Guardar Usuario en la BD' : '📩 Guardar Invitación en BD'}
@@ -5057,14 +5488,30 @@ export default function HomePage() {
         </Modal>
       )}
 
-      {/* Mobile Native-Style Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-gray-800 px-2 py-1.5 flex items-center justify-around">
+      {/* Mobile Native-Style Bottom Navigation Bar (Perfil primero, sin menú superior ni hamburguesa) */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-gray-800 px-1.5 py-1.5 flex items-center justify-around">
         {[
+          { id: 'student_profile', icon: '👤', label: currentUser ? 'Perfil' : 'Entrar' },
           { id: 'programs', icon: '💃', label: 'Clases' },
           { id: 'community', icon: '💬', label: 'Comunidad' },
           { id: 'socials', icon: '🎉', label: 'Eventos' },
           { id: 'quests', icon: '🏆', label: 'Retos' },
-          { id: 'student_profile', icon: '👤', label: currentUser ? 'Perfil' : 'Entrar' },
+          ...(currentUser && ['teacher', 'owner', 'admin', 'reception', 'superadmin'].includes(currentUser.role)
+            ? [
+                {
+                  id:
+                    currentUser.role === 'superadmin'
+                      ? 'saas_management'
+                      : currentUser.role === 'reception'
+                      ? 'attendance'
+                      : currentUser.role === 'admin'
+                      ? 'dashboard'
+                      : 'school_management',
+                  icon: '⚙️',
+                  label: 'Gestión',
+                },
+              ]
+            : []),
         ].map((item) => {
           const isActive = activeTab === item.id;
           return (
@@ -5078,7 +5525,7 @@ export default function HomePage() {
                   navigateTo(item.id);
                 }
               }}
-              className={`flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-semibold transition ${
+              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-semibold transition ${
                 isActive ? 'text-purple-400 bg-purple-500/15' : 'text-gray-400 hover:text-white'
               }`}
             >
@@ -5124,7 +5571,10 @@ export default function HomePage() {
       {/* Modal: Alumno Fichar Entrada QR */}
       <Modal
         isOpen={isCheckinModalOpen}
-        onClose={() => setIsCheckinModalOpen(false)}
+        onClose={() => {
+          setIsQrCameraActive(false);
+          setIsCheckinModalOpen(false);
+        }}
         title="📲 Fichar Entrada con Código QR"
       >
         <form
@@ -5134,9 +5584,29 @@ export default function HomePage() {
           className="space-y-4"
         >
           <p className="text-xs text-gray-400">
-            Introduce el código que aparece en el QR de la puerta (ej: <code className="text-emerald-300">CL-XXXXXX</code> o{' '}
-            <code className="text-emerald-300">EV-XXXXXX</code>) para registrar tu asistencia y ganar puntos de ranking.
+            Escanea el QR con la cámara del móvil o introduce el código de la puerta (ej:{' '}
+            <code className="text-emerald-300">CL-XXXXXX</code> o <code className="text-emerald-300">EV-XXXXXX</code>) para sumar puntos de ranking y avanzar en tus retos.
           </p>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                setQrScannerError('');
+                setIsQrCameraActive((prev) => !prev);
+              }}
+              className="btn-secondary w-full justify-center text-xs border-purple-500/40 text-purple-300"
+            >
+              {isQrCameraActive ? '⏹️ Cerrar Cámara' : '📷 Escanear QR con Cámara del Móvil'}
+            </button>
+            {isQrCameraActive && (
+              <div className="rounded-xl overflow-hidden border border-purple-500/40 bg-black">
+                <video ref={qrVideoRef} playsInline muted className="w-full max-h-56 object-cover" />
+              </div>
+            )}
+            {qrScannerError && <p className="text-[11px] text-amber-300">{qrScannerError}</p>}
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-gray-300 mb-1">Código de Entrada</label>
             <input
@@ -5149,7 +5619,14 @@ export default function HomePage() {
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setIsCheckinModalOpen(false)} className="btn-secondary text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setIsQrCameraActive(false);
+                setIsCheckinModalOpen(false);
+              }}
+              className="btn-secondary text-xs"
+            >
               Cancelar
             </button>
             <button type="submit" className="btn-primary text-xs">

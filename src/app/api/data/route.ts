@@ -66,6 +66,7 @@ function parseGroupMeta(rawName: string | null | undefined) {
       schoolId: parsed.schoolId || '',
       schoolName: parsed.schoolName || '',
       createdById: parsed.createdById || '',
+      isListPublic: parsed.isListPublic !== false,
       attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
     };
   }
@@ -77,6 +78,7 @@ function parseGroupMeta(rawName: string | null | undefined) {
     schoolId: '',
     schoolName: '',
     createdById: '',
+    isListPublic: true,
     attendance: {} as Record<string, 'present' | 'absent'>,
   };
 }
@@ -91,6 +93,9 @@ function parseQuestDesc(rawDesc: string | null | undefined) {
       linkedName: parsed.linkedName || '',
       rewardType: parsed.rewardType || 'points',
       benefitText: parsed.benefitText || '',
+      streakTarget: Number(parsed.streakTarget) || 0,
+      streakScope: (parsed.streakScope || 'any') as 'classes' | 'socials' | 'any',
+      streakProgress: parsed.streakProgress && typeof parsed.streakProgress === 'object' ? parsed.streakProgress : {} as Record<string, string[]>,
       submittedByUserIds: Array.isArray(parsed.submittedByUserIds) ? parsed.submittedByUserIds : [],
       approvedUserIds: Array.isArray(parsed.approvedUserIds) ? parsed.approvedUserIds : [],
     };
@@ -102,6 +107,9 @@ function parseQuestDesc(rawDesc: string | null | undefined) {
     linkedName: '',
     rewardType: 'points',
     benefitText: '',
+    streakTarget: 0,
+    streakScope: 'any' as 'classes' | 'socials' | 'any',
+    streakProgress: {} as Record<string, string[]>,
     submittedByUserIds: [] as string[],
     approvedUserIds: [] as string[],
   };
@@ -125,12 +133,37 @@ async function awardAttendanceAndLinkedQuests(
     await supabase.from('profiles').update({ nickname: JSON.stringify(pMeta) }).eq('id', userId);
   }
 
-  // Auto-complete any active quests linked to this session or social_event
+  // Auto-complete any active quests linked to this session or social_event, plus streak quests
   const { data: questsData } = await supabase.from('quests').select('*').eq('is_active', true);
   const completedQuests: string[] = [];
   for (const q of questsData || []) {
     const qMeta = parseQuestDesc(q.description);
+    let questModified = false;
+    let shouldCompleteNow = false;
+
     if (qMeta.linkedType === targetType && qMeta.linkedId === targetId && !qMeta.approvedUserIds.includes(userId)) {
+      shouldCompleteNow = true;
+    }
+
+    if (qMeta.streakTarget > 0 && !qMeta.approvedUserIds.includes(userId)) {
+      const scopeMatches =
+        qMeta.streakScope === 'any' ||
+        (qMeta.streakScope === 'classes' && targetType === 'session') ||
+        (qMeta.streakScope === 'socials' && targetType === 'social_event');
+      if (scopeMatches) {
+        const userLog: string[] = Array.isArray(qMeta.streakProgress[userId]) ? qMeta.streakProgress[userId] : [];
+        if (!userLog.includes(targetId)) {
+          userLog.push(targetId);
+          qMeta.streakProgress[userId] = userLog;
+          questModified = true;
+        }
+        if (userLog.length >= qMeta.streakTarget) {
+          shouldCompleteNow = true;
+        }
+      }
+    }
+
+    if (shouldCompleteNow) {
       qMeta.approvedUserIds.push(userId);
       if (!qMeta.submittedByUserIds.includes(userId)) qMeta.submittedByUserIds.push(userId);
       await supabase.from('quests').update({ description: JSON.stringify(qMeta) }).eq('id', q.id);
@@ -141,7 +174,7 @@ async function awardAttendanceAndLinkedQuests(
 
       await supabase.from('notifications').insert({
         user_id: userId,
-        title: `🏆 Reto de Asistencia Completado: ${q.title}`,
+        title: `🏆 Reto Completado: ${q.title}`,
         message: qMeta.benefitText
           ? `Por asistir a "${targetName}" ganaste +${pts} Puntos de Ritmo y el beneficio: ${qMeta.benefitText}`
           : `Por asistir a "${targetName}" ganaste +${pts} Puntos de Ritmo.`,
@@ -149,6 +182,8 @@ async function awardAttendanceAndLinkedQuests(
         is_read: false,
       });
       completedQuests.push(q.title);
+    } else if (questModified) {
+      await supabase.from('quests').update({ description: JSON.stringify(qMeta) }).eq('id', q.id);
     }
   }
 
@@ -294,6 +329,7 @@ export async function GET(request: Request) {
           schoolId: gMeta.schoolId,
           schoolName: gMeta.schoolName,
           createdById: gMeta.createdById,
+          isListPublic: gMeta.isListPublic,
           checkinCode: `CL-${String(s.id).slice(0, 6).toUpperCase()}`,
           enrolledStudents,
         };
@@ -321,6 +357,9 @@ export async function GET(request: Request) {
           linkedName: qMeta.linkedName,
           rewardType: qMeta.rewardType,
           benefitText: qMeta.benefitText,
+          streakTarget: qMeta.streakTarget,
+          streakScope: qMeta.streakScope,
+          streakProgress: qMeta.streakProgress,
           submittedByUserIds: qMeta.submittedByUserIds,
           approvedUserIds: qMeta.approvedUserIds,
         };
@@ -369,6 +408,7 @@ export async function GET(request: Request) {
           schoolName: parsed.schoolName || '',
           ownerId: parsed.ownerId || e.user_id || '',
           createdAt: e.created_at,
+          isListPublic: parsed.isListPublic !== false,
           checkinCode: `EV-${String(e.id).slice(0, 6).toUpperCase()}`,
           attendees: Array.isArray(parsed.attendees) ? parsed.attendees : [],
         };
@@ -604,7 +644,21 @@ export async function POST(request: Request) {
     if (entity === 'session') {
       const creatorRole = payload.creatorRole || 'student';
       const creatorId = payload.creatorId || '';
-      const schoolId = payload.schoolId || '';
+      let schoolId = payload.schoolId || '';
+      let schoolName = payload.schoolName || '';
+
+      // Auto-resolve school if teacher/owner has a linked/owned school and didn't specify one
+      if (!schoolId && creatorId) {
+        const { data: orgsData } = await supabase.from('organizations').select('id, name, description');
+        const matchedOrg = (orgsData || []).find((o: any) => {
+          const m = safeJsonParse<any>(o.description, {});
+          return m.ownerId === creatorId || (Array.isArray(m.linkedTeacherIds) && m.linkedTeacherIds.includes(creatorId));
+        });
+        if (matchedOrg) {
+          schoolId = matchedOrg.id;
+          schoolName = matchedOrg.name;
+        }
+      }
 
       // Plan limits check (bypassed only for superadmin)
       if (creatorRole !== 'superadmin') {
@@ -646,8 +700,9 @@ export async function POST(request: Request) {
         teacherIds,
         teacherNames,
         schoolId: schoolId || '',
-        schoolName: payload.schoolName || '',
+        schoolName: schoolName || '',
         createdById: creatorId,
+        isListPublic: payload.isListPublic !== false,
         attendance: {},
       });
 
@@ -702,8 +757,10 @@ export async function POST(request: Request) {
           teacherIds,
           teacherNames,
           schoolId: schoolId || '',
-          schoolName: payload.schoolName || '',
+          schoolName: schoolName || '',
           createdById: creatorId,
+          isListPublic: payload.isListPublic !== false,
+          checkinCode: `CL-${String(sess.id).slice(0, 6).toUpperCase()}`,
           enrolledStudents: [],
         },
       });
@@ -733,7 +790,14 @@ export async function POST(request: Request) {
         .maybeSingle();
 
       if (already) {
-        return NextResponse.json({ success: false, error: 'Ya estás inscrito en esta clase.' }, { status: 400 });
+        const { error: delErr } = await supabase.from('reservations').delete().eq('id', already.id);
+        if (delErr) return NextResponse.json({ success: false, error: delErr.message }, { status: 400 });
+        return NextResponse.json({
+          success: true,
+          enrolled: false,
+          isWaitlist: false,
+          message: 'Has cancelado tu inscripción en esta clase.',
+        });
       }
 
       const { data: sess } = await supabase.from('sessions').select('capacity_total').eq('id', payload.sessionId).maybeSingle();
@@ -758,6 +822,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: true,
+        enrolled: true,
         isWaitlist,
         message: isWaitlist ? 'Añadido a lista de espera.' : 'Inscripción confirmada en la base de datos.',
       });
@@ -772,6 +837,9 @@ export async function POST(request: Request) {
         linkedName: payload.linkedName || '',
         rewardType: payload.rewardType || 'points',
         benefitText: payload.benefitText || '',
+        streakTarget: Number(payload.streakTarget) || 0,
+        streakScope: payload.streakScope || 'any',
+        streakProgress: {},
         submittedByUserIds: [],
         approvedUserIds: [],
       });
@@ -806,6 +874,9 @@ export async function POST(request: Request) {
           linkedName: payload.linkedName || '',
           rewardType: payload.rewardType || 'points',
           benefitText: payload.benefitText || '',
+          streakTarget: Number(payload.streakTarget) || 0,
+          streakScope: payload.streakScope || 'any',
+          streakProgress: {},
           submittedByUserIds: [],
           approvedUserIds: [],
         },
@@ -901,6 +972,7 @@ export async function POST(request: Request) {
         schoolId: schoolId || '',
         schoolName: payload.schoolName || '',
         ownerId: userId,
+        isListPublic: payload.isListPublic !== false,
         attendees: [],
       };
       const { data, error } = await supabase
@@ -921,13 +993,14 @@ export async function POST(request: Request) {
         item: {
           id: data.id,
           ...eventPayload,
+          checkinCode: `EV-${String(data.id).slice(0, 6).toUpperCase()}`,
           createdAt: data.created_at,
         },
       });
     }
 
     if (entity === 'rsvp_social') {
-      const { eventId, userId, name, avatarUrl, danceRole } = payload;
+      const { eventId, userId, name, avatarUrl, danceRole, rsvpStatus } = payload;
       const { data: ev } = await supabase.from('community_posts').select('content').eq('id', eventId).maybeSingle();
       if (!ev) return NextResponse.json({ success: false, error: 'Evento no encontrado' }, { status: 404 });
 
@@ -935,24 +1008,39 @@ export async function POST(request: Request) {
       const attendees: any[] = Array.isArray(parsed.attendees) ? parsed.attendees : [];
       const existsIdx = attendees.findIndex((a) => a.userId === userId);
       let joined = false;
+      let finalStatus: 'going' | 'maybe' | 'not_going' = 'going';
 
-      if (existsIdx >= 0) {
-        attendees.splice(existsIdx, 1);
+      if (rsvpStatus === 'not_going' || (!rsvpStatus && existsIdx >= 0)) {
+        if (existsIdx >= 0) attendees.splice(existsIdx, 1);
         joined = false;
+        finalStatus = 'not_going';
       } else {
-        attendees.push({
-          userId,
-          name: name || 'Bailarín',
-          avatarUrl: avatarUrl || '',
-          danceRole: danceRole || 'both',
-          attendance: 'pending',
-        });
+        const nextStatus: 'going' | 'maybe' = rsvpStatus === 'maybe' ? 'maybe' : 'going';
+        finalStatus = nextStatus;
+        if (existsIdx >= 0) {
+          attendees[existsIdx] = {
+            ...attendees[existsIdx],
+            name: name || attendees[existsIdx].name || 'Bailarín',
+            avatarUrl: avatarUrl || attendees[existsIdx].avatarUrl || '',
+            danceRole: danceRole || attendees[existsIdx].danceRole || 'both',
+            rsvpStatus: nextStatus,
+          };
+        } else {
+          attendees.push({
+            userId,
+            name: name || 'Bailarín',
+            avatarUrl: avatarUrl || '',
+            danceRole: danceRole || 'both',
+            rsvpStatus: nextStatus,
+            attendance: 'pending',
+          });
+        }
         joined = true;
       }
       parsed.attendees = attendees;
 
       await supabase.from('community_posts').update({ content: JSON.stringify(parsed) }).eq('id', eventId);
-      return NextResponse.json({ success: true, joined, attendees });
+      return NextResponse.json({ success: true, joined, rsvpStatus: finalStatus, attendees });
     }
 
     if (entity === 'qr_checkin') {
@@ -1116,6 +1204,9 @@ export async function POST(request: Request) {
 
     if (entity === 'nudge_member') {
       const { targetUserId, emojiType, fromUserId, fromUserName } = payload;
+      if (fromUserId && targetUserId && fromUserId === targetUserId) {
+        return NextResponse.json({ success: false, error: 'No puedes darte toques a ti mismo.' }, { status: 400 });
+      }
       const [targetProf, senderProf] = await Promise.all([
         supabase.from('profiles').select('nickname, full_name').eq('id', targetUserId).maybeSingle(),
         fromUserId ? supabase.from('profiles').select('nickname, full_name').eq('id', fromUserId).maybeSingle() : Promise.resolve({ data: null }),
@@ -1268,10 +1359,30 @@ export async function PATCH(request: Request) {
 
       const meta = safeJsonParse<any>(org.description, {});
       const pending: any[] = Array.isArray(meta.pendingRequests) ? meta.pendingRequests : [];
-      const reqItem = pending.find((r) => r.id === requestId || r.teacherId === teacherId);
-      meta.pendingRequests = pending.filter((r) => r.id !== requestId && r.teacherId !== teacherId);
-
+      const reqItem = pending.find((r) => (requestId && r.id === requestId) || (teacherId && r.teacherId === teacherId));
       const linked: string[] = Array.isArray(meta.linkedTeacherIds) ? meta.linkedTeacherIds : [];
+
+      // Mark any matching link_request notifications as read so they don't keep showing action buttons
+      const { data: linkNotifs } = await supabase
+        .from('notifications')
+        .select('id, message')
+        .eq('type', 'link_request')
+        .eq('is_read', false);
+      const idsToRead = (linkNotifs || [])
+        .filter((n: any) => {
+          const nm = safeJsonParse<any>(n.message, {});
+          return (requestId && nm.requestId === requestId) || (nm.schoolId === schoolId && nm.teacherId === teacherId);
+        })
+        .map((n: any) => n.id);
+      if (idsToRead.length > 0) {
+        await supabase.from('notifications').update({ is_read: true }).in('id', idsToRead);
+      }
+
+      if (!reqItem && (!accept || (teacherId && linked.includes(teacherId)))) {
+        return NextResponse.json({ success: true, alreadyProcessed: true, linkedTeacherIds: linked });
+      }
+
+      meta.pendingRequests = pending.filter((r) => !(requestId && r.id === requestId) && !(teacherId && r.teacherId === teacherId));
       if (accept && teacherId && !linked.includes(teacherId)) {
         linked.push(teacherId);
       }
@@ -1334,13 +1445,19 @@ export async function PATCH(request: Request) {
         ...existingMeta,
         name: payload.name ?? existingMeta.name,
         time: payload.time ?? existingMeta.time,
+        schoolId: payload.schoolId !== undefined ? payload.schoolId : existingMeta.schoolId,
+        schoolName: payload.schoolName !== undefined ? payload.schoolName : existingMeta.schoolName,
+        isListPublic: payload.isListPublic !== undefined ? payload.isListPublic : existingMeta.isListPublic,
         teacherIds,
         teacherNames,
       });
 
+      const nextOrgId = payload.schoolId ? payload.schoolId : undefined;
+
       await supabase
         .from('groups')
         .update({
+          ...(nextOrgId ? { organization_id: nextOrgId } : {}),
           name: updatedGroupMeta,
           teacher_id: teacherIds[0] || null,
           capacity_total: payload.capacity || 20,
@@ -1351,6 +1468,7 @@ export async function PATCH(request: Request) {
       const { error } = await supabase
         .from('sessions')
         .update({
+          ...(nextOrgId ? { organization_id: nextOrgId } : {}),
           teacher_id: teacherIds[0] || null,
           capacity_total: payload.capacity || 20,
           updated_at: new Date().toISOString(),
@@ -1401,6 +1519,7 @@ export async function PATCH(request: Request) {
         description: payload.description ?? prev.description ?? '',
         price: payload.price ?? prev.price ?? 'Entrada Libre',
         flyerUrl: payload.flyerUrl !== undefined ? payload.flyerUrl : prev.flyerUrl || '',
+        isListPublic: payload.isListPublic !== undefined ? payload.isListPublic : prev.isListPublic !== false,
       };
       const { error } = await supabase
         .from('community_posts')

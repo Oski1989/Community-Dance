@@ -30,29 +30,35 @@ export async function GET() {
     // fallback to defaults
   }
 
-  const icons: any[] = [
-    {
-      src: '/icon-192.png',
-      sizes: '192x192',
-      type: 'image/png',
-      purpose: 'any maskable',
-    },
-    {
-      src: '/icon-512.png',
-      sizes: '512x512',
-      type: 'image/png',
-      purpose: 'any maskable',
-    },
-  ];
-
-  if (logoUrl && logoUrl.startsWith('http')) {
-    icons.unshift({
-      src: logoUrl,
-      sizes: '512x512',
-      type: 'image/png',
-      purpose: 'any',
-    });
-  }
+  const icons: any[] = logoUrl
+    ? [
+        {
+          src: '/api/manifest/icon',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+        {
+          src: '/api/manifest/icon',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+      ]
+    : [
+        {
+          src: '/icon-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+        {
+          src: '/icon-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+      ];
 
   return NextResponse.json(
     {

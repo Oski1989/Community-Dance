@@ -114,6 +114,7 @@ export interface SessionItem {
   schoolId?: string;
   schoolName?: string;
   createdById?: string;
+  isListPublic?: boolean;
   checkinCode?: string;
   enrolledStudents?: EnrolledStudent[];
 }
@@ -131,6 +132,9 @@ export interface QuestItem {
   linkedName?: string;
   rewardType?: 'points' | 'benefit' | 'both';
   benefitText?: string;
+  streakTarget?: number;
+  streakScope?: 'classes' | 'socials' | 'any';
+  streakProgress?: Record<string, string[]>;
   submittedByUserIds?: string[];
   approvedUserIds?: string[];
 }
@@ -150,6 +154,7 @@ export interface SocialAttendee {
   name: string;
   avatarUrl?: string;
   danceRole?: string;
+  rsvpStatus?: 'going' | 'maybe';
   attendance?: 'present' | 'absent' | 'pending';
 }
 
@@ -168,6 +173,7 @@ export interface SocialEventItem {
   schoolName?: string;
   ownerId?: string;
   createdAt?: string;
+  isListPublic?: boolean;
   checkinCode?: string;
   attendees?: SocialAttendee[];
 }
@@ -1057,6 +1063,7 @@ class DatabaseService {
     teacherNames?: string[];
     schoolId?: string;
     schoolName?: string;
+    isListPublic?: boolean;
     creatorId?: string;
     creatorRole?: string;
   }): Promise<SessionItem> {
@@ -1114,7 +1121,19 @@ class DatabaseService {
     return newSession;
   }
 
-  async updateSession(sessionId: string, payload: { name: string; time: string; capacity: number; teacherIds?: string[]; teacherNames?: string[] }): Promise<void> {
+  async updateSession(
+    sessionId: string,
+    payload: {
+      name: string;
+      time: string;
+      capacity: number;
+      teacherIds?: string[];
+      teacherNames?: string[];
+      schoolId?: string;
+      schoolName?: string;
+      isListPublic?: boolean;
+    }
+  ): Promise<void> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
         method: 'PATCH',
@@ -1148,7 +1167,7 @@ class DatabaseService {
     }
   }
 
-  async reserveSession(sessionId: string, userId: string, danceRole: string = 'both'): Promise<{ success: boolean; isWaitlist: boolean; message: string }> {
+  async reserveSession(sessionId: string, userId: string, danceRole: string = 'both'): Promise<{ success: boolean; enrolled?: boolean; isWaitlist: boolean; message: string }> {
     const sessions = await this.getSessions();
     const target = sessions.find((s) => s.id === sessionId);
     if (!target) return { success: false, isWaitlist: false, message: 'Sesión no encontrada.' };
@@ -1163,10 +1182,13 @@ class DatabaseService {
       if (res.ok && json.success) {
         const updatedSessions = sessions.map((s) => {
           if (s.id !== sessionId) return s;
+          if (json.enrolled === false) {
+            return { ...s, confirmed: Math.max(0, s.confirmed - 1) };
+          }
           return json.isWaitlist ? { ...s, waitlist: s.waitlist + 1 } : { ...s, confirmed: s.confirmed + 1 };
         });
         saveStorage(STORAGE_KEYS.SESSIONS, updatedSessions);
-        return { success: true, isWaitlist: json.isWaitlist, message: json.message };
+        return { success: true, enrolled: json.enrolled, isWaitlist: Boolean(json.isWaitlist), message: json.message };
       }
       return { success: false, isWaitlist: false, message: json.error || 'Error al reservar plaza.' };
     }
@@ -1253,6 +1275,8 @@ class DatabaseService {
     linkedName?: string;
     rewardType?: 'points' | 'benefit' | 'both';
     benefitText?: string;
+    streakTarget?: number;
+    streakScope?: 'classes' | 'socials' | 'any';
   }): Promise<QuestItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
@@ -1473,6 +1497,7 @@ class DatabaseService {
     flyerUrl?: string;
     schoolId?: string;
     schoolName?: string;
+    isListPublic?: boolean;
   }): Promise<SocialEventItem> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
@@ -1627,7 +1652,14 @@ class DatabaseService {
     if (!res.ok || !json.success) throw new Error(json.error || 'Error respondiendo solicitud.');
   }
 
-  async rsvpSocialEvent(params: { eventId: string; userId: string; name: string; avatarUrl?: string; danceRole?: string }): Promise<{ joined: boolean; attendees: SocialAttendee[] }> {
+  async rsvpSocialEvent(params: {
+    eventId: string;
+    userId: string;
+    name: string;
+    avatarUrl?: string;
+    danceRole?: string;
+    rsvpStatus?: 'going' | 'maybe' | 'not_going';
+  }): Promise<{ joined: boolean; rsvpStatus: 'going' | 'maybe' | 'not_going'; attendees: SocialAttendee[] }> {
     const res = await fetch('/api/data', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1635,7 +1667,19 @@ class DatabaseService {
     });
     const json = await res.json();
     if (!res.ok || !json.success) throw new Error(json.error || 'Error confirmando asistencia al social.');
-    return { joined: json.joined, attendees: json.attendees || [] };
+    return { joined: json.joined, rsvpStatus: json.rsvpStatus || 'going', attendees: json.attendees || [] };
+  }
+
+  async changePassword(newPassword: string): Promise<void> {
+    const res = await fetch('/api/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: { newPassword } }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Error al actualizar la contraseña.');
+    }
   }
 
   async markSocialAttendance(eventId: string, studentUserId: string, status: 'present' | 'absent'): Promise<SocialAttendee[]> {

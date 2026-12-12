@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentUserId } from '@/services/auth.service';
 import { getFullProfile, updateProfile, updatePrivateProfile } from '@/services/profile.service';
 import { updateProfileSchema, updateProfilePrivateSchema } from '@/schemas/auth';
+import { createAdminSupabaseClient } from '@/lib/supabase/server';
 
 /**
  * GET /api/profile
@@ -92,6 +93,28 @@ export async function PATCH(request: Request) {
         );
       }
       results.private = privateResult.data;
+    }
+
+    // Update password if provided
+    if (body.password && typeof body.password.newPassword === 'string') {
+      const newPassword = body.password.newPassword;
+      if (newPassword.length < 6) {
+        return NextResponse.json(
+          { success: false, error: 'La contraseña debe tener al menos 6 caracteres.' },
+          { status: 400 }
+        );
+      }
+      const adminSupabase = createAdminSupabaseClient();
+      const { error: pwdErr } = await adminSupabase.auth.admin.updateUserById(userId, {
+        password: newPassword,
+      });
+      if (pwdErr) {
+        return NextResponse.json(
+          { success: false, error: pwdErr.message || 'No se pudo actualizar la contraseña.' },
+          { status: 400 }
+        );
+      }
+      results.passwordUpdated = true;
     }
 
     return NextResponse.json({ success: true, data: results });

@@ -6,6 +6,10 @@ export const metadata: Metadata = {
   description: 'Plataforma integral para bailarines, profesores, escuelas y eventos de baile: gestión de clases, reservas, retos y comunidad social.',
   keywords: ['baile', 'comunidad de baile', 'escuela de baile', 'academias', 'salsa', 'bachata', 'kizomba', 'reservas', 'aforos', 'social dance'],
   manifest: '/api/manifest',
+  icons: {
+    icon: '/api/manifest/icon',
+    apple: '/api/manifest/icon',
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
