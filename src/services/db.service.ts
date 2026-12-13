@@ -115,6 +115,7 @@ export interface SessionItem {
   schoolName?: string;
   createdById?: string;
   isListPublic?: boolean;
+  attendanceByDate?: Record<string, Record<string, 'present' | 'absent'>>;
   checkinCode?: string;
   enrolledStudents?: EnrolledStudent[];
 }
@@ -174,6 +175,7 @@ export interface SocialEventItem {
   ownerId?: string;
   createdAt?: string;
   isListPublic?: boolean;
+  attendanceByDate?: Record<string, Record<string, 'present' | 'absent'>>;
   checkinCode?: string;
   attendees?: SocialAttendee[];
 }
@@ -509,7 +511,7 @@ class DatabaseService {
         remoteMembers = dbProfiles.map((p: any) => {
           let meta: any = {};
           if (p.nickname && p.nickname.startsWith('{') && p.nickname.endsWith('}')) {
-            try { meta = JSON.parse(p.nickname); } catch {}
+            try { meta = JSON.parse(p.nickname); } catch { }
           }
 
           const orgRole = orgMap.get(p.id);
@@ -1155,16 +1157,23 @@ class DatabaseService {
     saveStorage(STORAGE_KEYS.SESSIONS, current.filter((s) => s.id !== sessionId));
   }
 
-  async markAttendance(sessionId: string, studentUserId: string, status: 'present' | 'absent'): Promise<void> {
+  async markAttendance(
+    sessionId: string,
+    studentUserId: string,
+    status: 'present' | 'absent',
+    date?: string
+  ): Promise<{ attendance?: any; attendanceByDate?: any; rewardRes?: any }> {
     if (typeof window !== 'undefined') {
       const res = await fetch('/api/data', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity: 'attendance', id: sessionId, payload: { studentUserId, status } }),
+        body: JSON.stringify({ entity: 'attendance', id: sessionId, payload: { studentUserId, status, date } }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || 'Error al guardar asistencia.');
+      return { attendance: json.attendance, attendanceByDate: json.attendanceByDate, rewardRes: json.rewardRes };
     }
+    return {};
   }
 
   async reserveSession(sessionId: string, userId: string, danceRole: string = 'both'): Promise<{ success: boolean; enrolled?: boolean; isWaitlist: boolean; message: string }> {
@@ -1674,7 +1683,11 @@ class DatabaseService {
     }
   }
 
-  async markSocialAttendance(eventId: string, studentUserId: string, status: 'present' | 'absent'): Promise<SocialAttendee[]> {
+  async markSocialAttendance(
+    eventId: string,
+    studentUserId: string,
+    status: 'present' | 'absent'
+  ): Promise<{ attendees: SocialAttendee[]; rewardRes?: any }> {
     const res = await fetch('/api/data', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1682,7 +1695,7 @@ class DatabaseService {
     });
     const json = await res.json();
     if (!res.ok || !json.success) throw new Error(json.error || 'Error guardando asistencia del evento.');
-    return json.attendees || [];
+    return { attendees: json.attendees || [], rewardRes: json.rewardRes };
   }
 
   async getRewards(): Promise<RewardItem[]> {
@@ -1798,7 +1811,7 @@ class DatabaseService {
         const json = await res.json();
         return Array.isArray(json.notifications) ? json.notifications : [];
       }
-    } catch {}
+    } catch { }
     return [];
   }
 

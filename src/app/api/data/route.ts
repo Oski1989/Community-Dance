@@ -68,6 +68,7 @@ function parseGroupMeta(rawName: string | null | undefined) {
       createdById: parsed.createdById || '',
       isListPublic: parsed.isListPublic !== false,
       attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
+      attendanceByDate: parsed.attendanceByDate && typeof parsed.attendanceByDate === 'object' ? parsed.attendanceByDate : {},
     };
   }
   return {
@@ -80,6 +81,7 @@ function parseGroupMeta(rawName: string | null | undefined) {
     createdById: '',
     isListPublic: true,
     attendance: {} as Record<string, 'present' | 'absent'>,
+    attendanceByDate: {} as Record<string, Record<string, 'present' | 'absent'>>,
   };
 }
 
@@ -117,16 +119,20 @@ function parseQuestDesc(rawDesc: string | null | undefined) {
 
 async function awardAttendanceAndLinkedQuests(
   supabase: any,
-  params: { userId: string; targetType: 'session' | 'social_event'; targetId: string; targetName: string; rankingPoints: number }
+  params: { userId: string; targetType: 'session' | 'social_event'; targetId: string; targetName: string; rankingPoints: number; dateKey?: string }
 ) {
   const { userId, targetType, targetId, targetName, rankingPoints } = params;
+  const dateKey = params.dateKey || new Date().toISOString().split('T')[0];
+  const rewardKey = targetType === 'session' ? `session:${targetId}:${dateKey}` : `social_event:${targetId}`;
+  const streakKey = `${targetType}:${targetId}:${dateKey}`;
+
   const { data: prof } = await supabase.from('profiles').select('nickname').eq('id', userId).maybeSingle();
   const pMeta = safeJsonParse<any>(prof?.nickname, {});
   const rewardedIds: string[] = Array.isArray(pMeta.rewardedAttendanceIds) ? pMeta.rewardedAttendanceIds : [];
 
   let pointsAdded = 0;
-  if (!rewardedIds.includes(targetId)) {
-    rewardedIds.push(targetId);
+  if (!rewardedIds.includes(rewardKey)) {
+    rewardedIds.push(rewardKey);
     pMeta.rewardedAttendanceIds = rewardedIds;
     pMeta.rankingPoints = (Number(pMeta.rankingPoints) || 0) + rankingPoints;
     pointsAdded = rankingPoints;
@@ -152,8 +158,8 @@ async function awardAttendanceAndLinkedQuests(
         (qMeta.streakScope === 'socials' && targetType === 'social_event');
       if (scopeMatches) {
         const userLog: string[] = Array.isArray(qMeta.streakProgress[userId]) ? qMeta.streakProgress[userId] : [];
-        if (!userLog.includes(targetId)) {
-          userLog.push(targetId);
+        if (!userLog.includes(streakKey)) {
+          userLog.push(streakKey);
           qMeta.streakProgress[userId] = userLog;
           questModified = true;
         }
@@ -292,6 +298,7 @@ export async function GET(request: Request) {
         profilesById.set(p.id, p);
       }
 
+      const todayKey = new Date().toISOString().split('T')[0];
       const resList = resRes.data || [];
       result.sessions = (sessRes.data || []).map((s: any) => {
         const gMeta = parseGroupMeta(s.groups?.name);
@@ -301,6 +308,7 @@ export async function GET(request: Request) {
         const leaders = sRes.filter((r: any) => r.status === 'confirmed' && r.dance_role_used === 'leader').length;
         const followers = sRes.filter((r: any) => r.status === 'confirmed' && r.dance_role_used === 'follower').length;
 
+        const todayMap = gMeta.attendanceByDate?.[todayKey] || {};
         const enrolledStudents = sRes.map((r: any) => {
           const prof = profilesById.get(r.user_id);
           return {
@@ -311,7 +319,7 @@ export async function GET(request: Request) {
             avatarUrl: prof?.avatar_url || '',
             danceRole: r.dance_role_used || 'unspecified',
             status: r.status,
-            attendance: gMeta.attendance[r.user_id] || 'pending',
+            attendance: todayMap[r.user_id] || 'pending',
           };
         });
 
@@ -339,6 +347,7 @@ export async function GET(request: Request) {
           schoolName: gMeta.schoolName,
           createdById: gMeta.createdById,
           isListPublic: gMeta.isListPublic,
+          attendanceByDate: gMeta.attendanceByDate || {},
           checkinCode: `CL-${String(s.id).slice(0, 6).toUpperCase()}`,
           enrolledStudents,
         };
@@ -1085,7 +1094,13 @@ export async function POST(request: Request) {
           });
         }
 
+        const todayKey = new Date().toISOString().split('T')[0];
         gMeta.attendance[userId] = 'present';
+        if (!gMeta.attendanceByDate || typeof gMeta.attendanceByDate !== 'object') {
+          gMeta.attendanceByDate = {};
+        }
+        if (!gMeta.attendanceByDate[todayKey]) gMeta.attendanceByDate[todayKey] = {};
+        gMeta.attendanceByDate[todayKey][userId] = 'present';
         await supabase.from('groups').update({ name: JSON.stringify(gMeta) }).eq('id', matchedSess.group_id);
 
         const rewardRes = await awardAttendanceAndLinkedQuests(supabase, {
@@ -1094,6 +1109,7 @@ export async function POST(request: Request) {
           targetId: matchedSess.id,
           targetName: gMeta.name,
           rankingPoints: 15,
+          dateKey: todayKey,
         });
 
         return NextResponse.json({
@@ -1489,13 +1505,19 @@ export async function PATCH(request: Request) {
     }
 
     if (entity === 'attendance') {
-      const { studentUserId, status } = payload;
+      const { studentUserId, status, date } = payload;
+      const dateKey = date || new Date().toISOString().split('T')[0];
       const { data: sess } = await supabase.from('sessions').select('group_id').eq('id', id).maybeSingle();
       if (!sess) return NextResponse.json({ success: false, error: 'Clase no encontrada' }, { status: 404 });
 
       const { data: grp } = await supabase.from('groups').select('name').eq('id', sess.group_id).maybeSingle();
       const existingMeta = parseGroupMeta(grp?.name);
       existingMeta.attendance[studentUserId] = status;
+      if (!existingMeta.attendanceByDate || typeof existingMeta.attendanceByDate !== 'object') {
+        existingMeta.attendanceByDate = {};
+      }
+      if (!existingMeta.attendanceByDate[dateKey]) existingMeta.attendanceByDate[dateKey] = {};
+      existingMeta.attendanceByDate[dateKey][studentUserId] = status;
 
       const { error } = await supabase
         .from('groups')
@@ -1512,9 +1534,15 @@ export async function PATCH(request: Request) {
           targetId: id,
           targetName: existingMeta.name,
           rankingPoints: 15,
+          dateKey,
         });
       }
-      return NextResponse.json({ success: true, attendance: existingMeta.attendance, rewardRes });
+      return NextResponse.json({
+        success: true,
+        attendance: existingMeta.attendance,
+        attendanceByDate: existingMeta.attendanceByDate,
+        rewardRes,
+      });
     }
 
     if (entity === 'social_event') {
@@ -1549,8 +1577,9 @@ export async function PATCH(request: Request) {
       );
       await supabase.from('community_posts').update({ content: JSON.stringify(parsed) }).eq('id', id);
 
+      let rewardRes = null;
       if (status === 'present') {
-        await awardAttendanceAndLinkedQuests(supabase, {
+        rewardRes = await awardAttendanceAndLinkedQuests(supabase, {
           userId: studentUserId,
           targetType: 'social_event',
           targetId: id,
@@ -1558,7 +1587,7 @@ export async function PATCH(request: Request) {
           rankingPoints: 25,
         });
       }
-      return NextResponse.json({ success: true, attendees: parsed.attendees });
+      return NextResponse.json({ success: true, attendees: parsed.attendees, rewardRes });
     }
 
     if (entity === 'set_dance_level') {

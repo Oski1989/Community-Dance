@@ -269,6 +269,7 @@ export default function HomePage() {
   const [birthdayMonthFilter, setBirthdayMonthFilter] = useState<string>('all');
   const [birthdaySearch, setBirthdaySearch] = useState<string>('');
   const [birthdayCalendarMonth, setBirthdayCalendarMonth] = useState<number>(() => new Date().getMonth());
+  const [attendanceDate, setAttendanceDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
 
   // 7. School creation & linking
   const [newSchoolName, setNewSchoolName] = useState('');
@@ -2875,47 +2876,74 @@ export default function HomePage() {
 
                           {/* Enrolled Students & Attendance List */}
                           {isExpanded && canSeeList && (
-                            <div className="pt-3 border-t border-gray-800 space-y-2">
-                              <p className="text-xs font-semibold text-purple-300">
-                                {canPassAttendance ? '📋 Alumnos inscritos — Tomar Lista:' : '📋 Alumnos inscritos en esta clase:'}
-                              </p>
+                            <div className="pt-3 border-t border-gray-800 space-y-2.5">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <p className="text-xs font-semibold text-purple-300">
+                                  {canPassAttendance ? '📋 Alumnos inscritos — Tomar Lista:' : '📋 Alumnos inscritos en esta clase:'}
+                                </p>
+                                {canPassAttendance && (
+                                  <div className="flex items-center gap-2">
+                                    <label className="text-[11px] text-gray-400 font-semibold">Fecha de clase:</label>
+                                    <input
+                                      type="date"
+                                      value={attendanceDate}
+                                      onChange={(e) => setAttendanceDate(e.target.value)}
+                                      className="form-input text-xs py-1 px-2 w-auto"
+                                    />
+                                  </div>
+                                )}
+                              </div>
                               {enrolled.length === 0 ? (
                                 <p className="text-xs text-gray-500 italic">Aún no hay alumnos inscritos en esta clase.</p>
                               ) : (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                  {enrolled.map((stu) => (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                  {enrolled.map((stu) => {
+                                    const todayIso = new Date().toISOString().split('T')[0];
+                                    const dayStatus =
+                                      sess.attendanceByDate?.[attendanceDate]?.[stu.userId] ||
+                                      (attendanceDate === todayIso ? stu.attendance : 'pending');
+                                    return (
                                     <div
                                       key={stu.reservationId}
-                                      className="p-2.5 rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2"
+                                      className="p-3 rounded-xl bg-gray-950 border border-gray-800 flex flex-col gap-2"
                                     >
-                                      <div className="min-w-0">
-                                        <p className="text-xs font-semibold text-white truncate">{stu.name}</p>
-                                        <p className="text-[10px] text-gray-400 truncate">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <p className="text-xs sm:text-sm font-bold text-white break-words">{stu.name}</p>
+                                        <span className="text-[10px] text-gray-400 shrink-0">
                                           {stu.danceRole === 'leader' ? 'Leader' : stu.danceRole === 'follower' ? 'Follower' : 'Ambos'} • {stu.status === 'waitlist' ? 'Espera' : 'Confirmado'}
-                                        </p>
+                                        </span>
                                       </div>
                                       {canPassAttendance && (
-                                        <div className="flex items-center gap-1 shrink-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
                                         <button
                                           type="button"
                                           onClick={async () => {
-                                            await dbService.markAttendance(sess.id, stu.userId, 'present');
+                                            const res = await dbService.markAttendance(sess.id, stu.userId, 'present', attendanceDate);
                                             setSessions((prev) =>
                                               prev.map((s) =>
                                                 s.id === sess.id
                                                   ? {
                                                       ...s,
+                                                      attendanceByDate: res.attendanceByDate || s.attendanceByDate,
                                                       enrolledStudents: (s.enrolledStudents || []).map((x) =>
-                                                        x.userId === stu.userId ? { ...x, attendance: 'present' } : x
+                                                        x.userId === stu.userId && attendanceDate === todayIso ? { ...x, attendance: 'present' } : x
                                                       ),
                                                     }
                                                   : s
                                               )
                                             );
-                                            setToastMessage(`✅ ${stu.name} marcado como PRESENTE (+15 Puntos de Ranking).`);
+                                            if (res.rewardRes) {
+                                              dbService.getQuests().then(setQuests).catch(() => {});
+                                              fetchMembersFromDB();
+                                            }
+                                            const qText = res.rewardRes?.completedQuests?.length
+                                              ? ` · 🏆 Reto completado: ${res.rewardRes.completedQuests.join(', ')}`
+                                              : '';
+                                            const ptsText = res.rewardRes?.pointsAdded > 0 ? ` (+${res.rewardRes.pointsAdded} pts Ranking)` : '';
+                                            setToastMessage(`✅ ${stu.name} PRESENTE (${attendanceDate})${ptsText}${qText}.`);
                                           }}
-                                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
-                                            stu.attendance === 'present'
+                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
+                                            dayStatus === 'present'
                                               ? 'bg-emerald-600 text-white border-emerald-400'
                                               : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
                                           }`}
@@ -2925,23 +2953,24 @@ export default function HomePage() {
                                         <button
                                           type="button"
                                           onClick={async () => {
-                                            await dbService.markAttendance(sess.id, stu.userId, 'absent');
+                                            const res = await dbService.markAttendance(sess.id, stu.userId, 'absent', attendanceDate);
                                             setSessions((prev) =>
                                               prev.map((s) =>
                                                 s.id === sess.id
                                                   ? {
                                                       ...s,
+                                                      attendanceByDate: res.attendanceByDate || s.attendanceByDate,
                                                       enrolledStudents: (s.enrolledStudents || []).map((x) =>
-                                                        x.userId === stu.userId ? { ...x, attendance: 'absent' } : x
+                                                        x.userId === stu.userId && attendanceDate === todayIso ? { ...x, attendance: 'absent' } : x
                                                       ),
                                                     }
                                                   : s
                                               )
                                             );
-                                            setToastMessage(`❌ ${stu.name} marcado como AUSENTE.`);
+                                            setToastMessage(`❌ ${stu.name} marcado como AUSENTE (${attendanceDate}).`);
                                           }}
-                                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
-                                            stu.attendance === 'absent'
+                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
+                                            dayStatus === 'absent'
                                               ? 'bg-rose-600 text-white border-rose-400'
                                               : 'bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/25'
                                           }`}
@@ -2964,7 +2993,7 @@ export default function HomePage() {
                                               setToastMessage(`🎓 Nivel de ${stu.name} actualizado a ${lvl}.`);
                                             }}
                                             title="Subir / cambiar nivel técnico del alumno"
-                                            className="form-input text-[10px] py-1 px-1.5 w-24"
+                                            className="form-input text-[10px] py-1 px-1.5 w-28"
                                           >
                                             <option value="Iniciación">Iniciación</option>
                                             <option value="Intermedio">Intermedio</option>
@@ -2975,7 +3004,8 @@ export default function HomePage() {
                                       </div>
                                       )}
                                     </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>
@@ -3957,8 +3987,17 @@ export default function HomePage() {
                                           type="button"
                                           onClick={async () => {
                                             const next = att.attendance === 'present' ? 'absent' : 'present';
-                                            const updated = await dbService.markSocialAttendance(soc.id, att.userId, next);
-                                            setSocialEvents((prev) => prev.map((e) => (e.id === soc.id ? { ...e, attendees: updated } : e)));
+                                            const res = await dbService.markSocialAttendance(soc.id, att.userId, next);
+                                            setSocialEvents((prev) => prev.map((e) => (e.id === soc.id ? { ...e, attendees: res.attendees } : e)));
+                                            if (next === 'present' && res.rewardRes) {
+                                              dbService.getQuests().then(setQuests).catch(() => {});
+                                              fetchMembersFromDB();
+                                              const qText = res.rewardRes.completedQuests?.length
+                                                ? ` · 🏆 Reto completado: ${res.rewardRes.completedQuests.join(', ')}`
+                                                : '';
+                                              const ptsText = res.rewardRes.pointsAdded > 0 ? ` (+${res.rewardRes.pointsAdded} pts Ranking)` : '';
+                                              setToastMessage(`✅ ${att.name} marcado PRESENTE en "${soc.title}"${ptsText}${qText}.`);
+                                            }
                                           }}
                                           className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                             att.attendance === 'present' ? 'bg-emerald-600 text-white' : 'bg-gray-800 text-gray-300'
